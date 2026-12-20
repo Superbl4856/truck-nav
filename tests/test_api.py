@@ -1,0 +1,66 @@
+import json
+
+from fastapi.testclient import TestClient
+
+from app.valhalla import ValhallaError
+
+
+class FakeValhalla:
+    def __init__(self, route_error=None):
+        self.route_error = route_error
+        self.last_options = None
+
+    async def status(self):
+        return {"version": "fake"}
+
+    async def route(self, points, truck_options, language):
+        if self.route_error:
+            raise self.route_error
+        self.last_options = truck_options
+        return {"summary": {"length": 120.5, "time": 5400},
+                "legs": [{"shape": "abc", "summary": {"length": 120.5, "time": 5400},
+                          "maneuvers": [{"instruction": "Поверните направо", "type": 10,
+                                         "length": 1.2, "time": 60,
+                                         "street_names": ["A2"], "begin_shape_index": 0}]}]}
+
+    async def trace_edges(self, shape, truck_options):
+        return [{"way_id": 100, "length": 100.0, "road_class": "motorway", "names": ["A2"]},
+                {"way_id": 555, "length": 20.5, "road_class": "residential", "names": ["ul. X"]}]
+
+
+def make_client(monkeypatch, tmp_path):
+    ways = tmp_path / "w.json"
+    ways.write_text(json.dumps({"ways": {"100": "AS"}}))
+    monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
+    monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
+    from app.main import app
+    return TestClient(app)
+
+
+BODY = {"origin": {"lat": 52.4, "lon": 16.9}, "destination": {"lat": 50.06, "lon": 19.94},
+        "vehicle": {"weight_t": 38, "height_m": 3.9, "width_m": 2.55},
+        "toll": {"gvw_permitted_t": 40, "euro_class": 6}, "date": "2027-03-01"}
+
+
+def test_route_with_toll(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        fake = FakeValhalla()
+        c.app.state.valhalla = fake
+        r = c.post("/route", json=BODY)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["distance_km"] == 120.5 and data["duration_min"] == 90.0
+        assert data["toll"]["total"] == 58.0
+        assert fake.last_options["weight"] == 38 and fake.last_options["height"] == 3.9
+
+
+def test_no_route_returns_404(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        c.app.state.valhalla = FakeValhalla(ValhallaError(400, 442, "No path"))
+        assert c.post("/route", json=BODY).status_code == 404
+
+
+def test_validation(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        bad = {**BODY, "vehicle": {"height_m": 99}}
+        assert c.post("/route", json=bad).status_code == 422

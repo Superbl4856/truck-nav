@@ -1,0 +1,36 @@
+# Ставки e-TOLL, злотых за 1 км (без НДС), для тяжёлых ТС (ДМС > 3,5 т).
+# AS  = автострады и скоростные дороги (классы A и S)
+# GPG = главные дороги (классы GP и G)
+# lt12 = ДМС > 3,5 т и < 12 т;  ge12 = ДМС >= 12 т (включая прицеп/полуприцеп)
+# euro5_6 = EURO 5 и выше (EURO 6 и безэмиссионные тоже сюда)
+#
+# ВАЖНО: ставки меняются (индексация каждый январь). Перед каждым новым годом
+# проверяйте https://etoll.gov.pl и добавляйте новый период ниже.
+currency: PLN
+periods:
+  - valid_from: "2026-02-01"
+    source: "gov.pl / Минфин Польши, ставки с 1 февраля 2026"
+    rates:
+      lt12:
+        euro0_2: {AS: 0.80, GPG: 0.66}
+        euro3:   {AS: 0.70, GPG: 0.58}
+        euro4:   {AS: 0.58, GPG: 0.47}
+        euro5_6: {AS: 0.41, GPG: 0.34}
+      ge12:
+        euro0_2: {AS: 1.07, GPG: 0.83}
+        euro3:   {AS: 0.93, GPG: 0.75}
+        euro4:   {AS: 0.75, GPG: 0.60}
+        euro5_6: {AS: 0.56, GPG: 0.42}
+  - valid_from: "2027-01-01"
+    source: "Obwieszczenie Ministra Infrastruktury; gov.pl (KSS) для >=12 т; для 3,5-12 т — timocom.pl (сверить с etoll.gov.pl)"
+    rates:
+      lt12:
+        euro0_2: {AS: 0.83, GPG: 0.68}
+        euro3:   {AS: 0.73, GPG: 0.60}
+        euro4:   {AS: 0.60, GPG: 0.49}
+        euro5_6: {AS: 0.43, GPG: 0.35}
+      ge12:
+        euro0_2: {AS: 1.11, GPG: 0.86}
+        euro3:   {AS: 0.96, GPG: 0.78}
+        euro4:   {AS: 0.78, GPG: 0.62}
+        euro5_6: {AS: 0.58, GPG: 0.44}

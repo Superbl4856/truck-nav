@@ -1,0 +1,14 @@
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def get_settings() -> dict:
+    return {
+        "valhalla_url": os.getenv("VALHALLA_URL", "http://localhost:8002").rstrip("/"),
+        "toll_ways_path": os.getenv("TOLL_WAYS_PATH", "data/toll_ways.json"),
+        "toll_overrides_path": os.getenv("TOLL_OVERRIDES_PATH", "data/toll_overrides.json"),
+        "tariffs_path": os.getenv("TARIFFS_PATH", str(BASE_DIR / "tariffs.yaml")),
+        "timeout": float(os.getenv("VALHALLA_TIMEOUT", "60")),
+    }

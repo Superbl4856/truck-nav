@@ -1,0 +1,31 @@
+services:
+  valhalla:
+    # Движок маршрутизации. Тайлы строятся из .pbf-файла в valhalla_data/
+    image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+    container_name: truck-valhalla
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./valhalla_data:/custom_files
+    environment:
+      - build_admins=True
+      - build_time_zones=True
+      - build_elevation=False
+      - server_threads=2
+    restart: unless-stopped
+
+  api:
+    # Наш API: маршрут для грузовика + стоимость платных дорог
+    build: ./api
+    container_name: truck-api
+    ports:
+      - "8080:8080"
+    environment:
+      - VALHALLA_URL=http://valhalla:8002
+      - TOLL_WAYS_PATH=/data/toll_ways.json
+      - TOLL_OVERRIDES_PATH=/data/toll_overrides.json
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      - valhalla
+    restart: unless-stopped

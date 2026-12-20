@@ -1,0 +1,71 @@
+from datetime import date
+
+import pytest
+
+from app.toll import compute_toll, load_tariffs, vehicle_keys
+
+TARIFFS = load_tariffs("api/app/tariffs.yaml")
+D2027, D2026 = date(2027, 3, 1), date(2026, 12, 20)
+
+
+def edge(way_id, km, road_class="motorway", names=("A2",), toll=False):
+    return {"way_id": way_id, "length": km, "road_class": road_class,
+            "names": list(names), "toll": toll}
+
+
+def test_truck_40t_euro6_motorway_2027():
+    r = compute_toll([edge(1, 100)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)
+    assert r["total"] == 58.00 and r["toll_distance_km"] == 100.0
+
+
+def test_same_trip_2026_tariff():
+    r = compute_toll([edge(1, 100)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2026)
+    assert r["total"] == 56.00 and r["tariff_valid_from"] == "2026-02-01"
+
+
+def test_mixed_roads_and_non_toll_edges_ignored():
+    edges = [edge(1, 50), edge(2, 30, "primary", ("DK7",)), edge(3, 70, "residential", ("ul",))]
+    r = compute_toll(edges, {1: "AS", 2: "GPG"}, TARIFFS, 40, 6, on_date=D2027)
+    assert r["total"] == round(50 * 0.58 + 30 * 0.44, 2)
+    assert r["toll_distance_km"] == 80.0
+
+
+def test_consecutive_edges_of_same_road_are_merged():
+    r = compute_toll([edge(1, 10), edge(1, 15)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)
+    assert len(r["sections"]) == 1 and r["sections"][0]["km"] == 25.0
+
+
+def test_euro3_costs_more_than_euro6():
+    a = compute_toll([edge(1, 100)], {1: "AS"}, TARIFFS, 40, 3, on_date=D2027)["total"]
+    b = compute_toll([edge(1, 100)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)["total"]
+    assert a == 96.00 and a > b
+
+
+def test_light_truck_class_lt12():
+    r = compute_toll([edge(1, 100, "primary")], {1: "GPG"}, TARIFFS, 7.5, 3, on_date=D2027)
+    assert r["total"] == 60.00 and r["vehicle_class"]["weight"] == "lt12"
+
+
+def test_up_to_3_5t_free():
+    r = compute_toll([edge(1, 100)], {1: "AS"}, TARIFFS, 3.5, 6, on_date=D2027)
+    assert r["total"] == 0 and r["sections"] == []
+
+
+def test_unverified_toll_edge_is_estimated_and_flagged():
+    r = compute_toll([edge(9, 10, "primary", ("DK1",), toll=True)], {}, TARIFFS, 40, 6,
+                     on_date=D2027)
+    assert r["total"] == 4.40 and r["sections"][0]["verified"] is False
+    assert any("оценочная" in w for w in r["warnings"])
+
+
+def test_date_before_first_tariff_warns():
+    r = compute_toll([edge(1, 10)], {1: "AS"}, TARIFFS, 40, 6, on_date=date(2025, 1, 1))
+    assert any("ближайший" in w for w in r["warnings"])
+
+
+@pytest.mark.parametrize("gvw,euro,zero,expected", [
+    (40, 6, False, ("ge12", "euro5_6")), (12, 4, False, ("ge12", "euro4")),
+    (11.9, 2, False, ("lt12", "euro0_2")), (40, 3, True, ("ge12", "euro5_6")),
+])
+def test_vehicle_keys(gvw, euro, zero, expected):
+    assert vehicle_keys(gvw, euro, zero) == expected

@@ -1,0 +1,6 @@
+valhalla_data/
+data/toll_ways.json
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
