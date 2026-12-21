@@ -70,3 +70,18 @@ def test_index_page(monkeypatch, tmp_path):
     with make_client(monkeypatch, tmp_path) as c:
         r = c.get("/")
         assert r.status_code == 200 and "Truck Nav" in r.text
+
+
+def test_saved_routes(monkeypatch, tmp_path):
+    monkeypatch.setenv("SAVED_ROUTES_PATH", str(tmp_path / "s" / "routes.json"))
+    with make_client(monkeypatch, tmp_path) as c:
+        assert c.get("/routes").json() == []
+        r = c.post("/routes", json={"name": "Гдыня-Познань", "request": BODY})
+        assert r.status_code == 200
+        rid = r.json()["id"]
+        items = c.get("/routes").json()
+        assert len(items) == 1 and items[0]["name"] == "Гдыня-Познань"
+        assert items[0]["request"]["date"] is None
+        assert c.delete(f"/routes/{rid}").status_code == 200
+        assert c.delete(f"/routes/{rid}").status_code == 404
+        assert c.get("/routes").json() == []

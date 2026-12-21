@@ -37,6 +37,9 @@ td,th{padding:4px 2px;border-bottom:1px solid var(--line);text-align:left}
 td.n,th.n{text-align:right}
 details summary{cursor:pointer;color:var(--muted);font-size:13px}
 ol{margin:6px 0 0;padding-left:20px;font-size:13px}
+.sv{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.sv span{flex:1;min-width:0;overflow-wrap:anywhere}
+.sv button{padding:5px 8px;font-size:13px}
 .pt{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;font-weight:700;font-size:12px;border:2px solid #fff}
 .pt.a{background:#2b7a3d}.pt.b{background:#a12b2b}
 .hint{font-size:13px;color:var(--muted)}
@@ -76,6 +79,13 @@ ol{margin:6px 0 0;padding-left:20px;font-size:13px}
     <button id="build">Построить маршрут</button>
     <button id="undo" class="sec">Убрать точку</button>
     <button id="clear" class="sec">Очистить</button>
+    <button id="save" class="sec">Сохранить маршрут</button>
+  </div>
+
+  <div class="card">
+    <h2>Сохранённые маршруты</h2>
+    <label>Название нового<input id="saveName" type="text" maxlength="80" placeholder="например, Гдыня → Познань"></label>
+    <div id="saved" style="margin-top:8px"></div>
   </div>
 
   <div id="msg"></div>
@@ -219,16 +229,68 @@ $("build").onclick = async () => {
   } finally { $("build").disabled = false; }
 };
 
+function applyRequest(b) {
+  markers.forEach(m => map.removeLayer(m)); markers = [];
+  [b.origin, ...(b.via || []), b.destination].forEach(p => addPoint([p.lat, p.lon]));
+  const v = b.vehicle, t = b.toll;
+  ["weight_t","height_m","width_m","length_m","axle_load_t","axle_count"].forEach(k => $(k).value = v[k]);
+  $("hazmat").checked = !!v.hazmat;
+  $("gvw_permitted_t").value = t.gvw_permitted_t; $("euro_class").value = String(t.euro_class);
+  $("zero_emission").checked = !!t.zero_emission;
+  $("date").value = new Date().toISOString().slice(0, 10);
+  map.fitBounds(L.latLngBounds(markers.map(m => m.getLatLng())), {padding: [40, 40]});
+}
+
+async function loadSaved() {
+  try {
+    const r = await fetch("/routes");
+    if (!r.ok) throw new Error(r.status);
+    const items = await r.json();
+    $("saved").innerHTML = items.length ? items.map(i => `<div class="sv"><span>${esc(i.name)}<br><small class="hint">${esc(i.created.replace("T", " ").slice(0, 16))}</small></span>
+      <button data-open="${i.id}">Открыть</button><button class="sec" data-gpx="${i.id}">GPX</button><button class="sec" data-del="${i.id}">✕</button></div>`).join("")
+      : `<div class="hint">Пока ничего нет. Поставьте точки и нажмите «Сохранить маршрут».</div>`;
+    window.savedItems = items;
+  } catch (e) { $("saved").innerHTML = `<div class="hint">Список недоступен: ${esc(e.message)}</div>`; }
+}
+$("saved").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.open) {
+    const it = window.savedItems.find(x => x.id === b.dataset.open);
+    if (it) { applyRequest(it.request); setMsg("Маршрут «" + it.name + "» открыт. Нажмите «Построить маршрут»."); }
+  } else if (b.dataset.gpx) {
+    const q = $("gpxman") && $("gpxman").checked ? "?maneuvers=true" : "";
+    setMsg("Готовлю GPX…");
+    const r = await fetch("/routes/" + b.dataset.gpx + "/gpx" + q);
+    if (!r.ok) { setMsg(await errorText(r), "err"); return; }
+    saveBlob(await r.blob(), "route.gpx"); setMsg("");
+  } else if (b.dataset.del) {
+    await fetch("/routes/" + b.dataset.del, {method: "DELETE"}); loadSaved();
+  }
+};
+$("save").onclick = async () => {
+  if (markers.length < 2) { setMsg("Поставьте минимум две точки, чтобы сохранить маршрут.", "err"); return; }
+  saveFields();
+  const name = $("saveName").value.trim() || ("Маршрут " + new Date().toLocaleString("ru-RU", {dateStyle: "short", timeStyle: "short"}));
+  const r = await fetch("/routes", {method: "POST", headers: {"Content-Type": "application/json"},
+                                    body: JSON.stringify({name, request: requestBody()})});
+  if (!r.ok) { setMsg(await errorText(r), "err"); return; }
+  $("saveName").value = ""; setMsg("Сохранено: " + name); loadSaved();
+};
+function saveBlob(blob, fname) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+loadSaved();
+
 async function downloadGpx() {
   if (!lastBody) return;
   const q = $("gpxman").checked ? "?maneuvers=true" : "";
   try {
     const r = await fetch("/route/gpx" + q, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
     if (!r.ok) { setMsg(await errorText(r), "err"); return; }
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = url; a.download = "route.gpx"; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    saveBlob(await r.blob(), "route.gpx");
   } catch (e) { setMsg("Не удалось скачать файл: " + e.message, "err"); }
 }
 </script>

@@ -6,13 +6,15 @@ from datetime import date
 
 import httpx
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from .config import get_settings
 from .gpx import build_gpx
-from .models import RouteRequest, Vehicle
+from . import saved
+from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .toll import compute_toll, load_toll_ways, load_tariffs
 from .valhalla import ValhallaClient, ValhallaError
 
@@ -122,12 +124,49 @@ async def route(req: RouteRequest, request: Request):
 @app.post("/route/gpx")
 async def route_gpx(req: RouteRequest, request: Request, maneuvers: bool = False):
     """Тот же маршрут в виде GPX-файла: линия + старт/финиш (+ повороты при maneuvers=true)."""
-    data = await build_route(req, request.app.state)
     name = (f"Truck Nav {req.origin.lat:.3f},{req.origin.lon:.3f} - "
             f"{req.destination.lat:.3f},{req.destination.lon:.3f}")
+    return await gpx_response(req, request, name, maneuvers)
+
+
+async def gpx_response(req: RouteRequest, request: Request, name: str, maneuvers: bool,
+                       filename: str = "route.gpx") -> Response:
+    data = await build_route(req, request.app.state)
     gpx = build_gpx(data, name, with_maneuvers=maneuvers)
+    ascii_name = "".join(c if c.isascii() and (c.isalnum() or c in "-_.") else "_"
+                         for c in filename)
+    disposition = (f'attachment; filename="{ascii_name}"; '
+                   f"filename*=UTF-8''{quote(filename)}")
     return Response(gpx, media_type="application/gpx+xml",
-                    headers={"Content-Disposition": 'attachment; filename="route.gpx"'})
+                    headers={"Content-Disposition": disposition})
+
+
+@app.get("/routes")
+async def routes_list():
+    return saved.list_routes(get_settings()["saved_routes_path"])
+
+
+@app.post("/routes")
+async def routes_save(body: SaveRouteRequest):
+    req = body.request.model_dump(mode="json")
+    req["date"] = None  # при открытии подставляется дата рейса заново
+    return saved.add_route(get_settings()["saved_routes_path"], body.name, req)
+
+
+@app.delete("/routes/{route_id}")
+async def routes_delete(route_id: str):
+    if not saved.delete_route(get_settings()["saved_routes_path"], route_id):
+        raise HTTPException(404, "Маршрут не найден")
+    return {"ok": True}
+
+
+@app.get("/routes/{route_id}/gpx")
+async def routes_gpx(route_id: str, request: Request, maneuvers: bool = False):
+    item = saved.get_route(get_settings()["saved_routes_path"], route_id)
+    if not item:
+        raise HTTPException(404, "Маршрут не найден")
+    req = RouteRequest.model_validate(item["request"])
+    return await gpx_response(req, request, item["name"], maneuvers, f"{item['name']}.gpx")
 
 
 @app.get("/", include_in_schema=False)

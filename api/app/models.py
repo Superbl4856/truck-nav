@@ -36,3 +36,8 @@ class RouteRequest(BaseModel):
     toll: TollParams = TollParams()
     language: str = "ru-RU"
     date: Optional[dt.date] = Field(None, description="дата поездки (для тарифа); по умолчанию сегодня")
+
+
+class SaveRouteRequest(BaseModel):
+    name: str = Field("", max_length=80)
+    request: RouteRequest

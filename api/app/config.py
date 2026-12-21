@@ -10,5 +10,6 @@ def get_settings() -> dict:
         "toll_ways_path": os.getenv("TOLL_WAYS_PATH", "data/toll_ways.json"),
         "toll_overrides_path": os.getenv("TOLL_OVERRIDES_PATH", "data/toll_overrides.json"),
         "tariffs_path": os.getenv("TARIFFS_PATH", str(BASE_DIR / "tariffs.yaml")),
+        "saved_routes_path": os.getenv("SAVED_ROUTES_PATH", "saved/routes.json"),
         "timeout": float(os.getenv("VALHALLA_TIMEOUT", "60")),
     }

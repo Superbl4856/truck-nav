@@ -63,3 +63,21 @@ def test_gpx_endpoint(monkeypatch, tmp_path):
         assert r.headers["content-type"].startswith("application/gpx+xml")
         assert "attachment" in r.headers["content-disposition"]
         assert b"<trkpt" in r.content and b"58.0" in r.content
+
+
+def test_saved_route_gpx(monkeypatch, tmp_path):
+    monkeypatch.setenv("SAVED_ROUTES_PATH", str(tmp_path / "routes.json"))
+
+    class V(FakeValhalla):
+        async def route(self, points, truck_options, language):
+            r = await super().route(points, truck_options, language)
+            r["legs"][0]["shape"] = encode6(PTS)
+            return r
+
+    with make_client(monkeypatch, tmp_path) as c:
+        c.app.state.valhalla = V()
+        rid = c.post("/routes", json={"name": "Тест маршрут", "request": BODY}).json()["id"]
+        r = c.get(f"/routes/{rid}/gpx")
+        assert r.status_code == 200 and b"<trkpt" in r.content
+        assert "filename=" in r.headers["content-disposition"]
+        assert c.get("/routes/nope/gpx").status_code == 404
