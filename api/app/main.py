@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from datetime import date
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from .config import get_settings
+from .gpx import build_gpx
 from .models import RouteRequest, Vehicle
 from .toll import compute_toll, load_toll_ways, load_tariffs
 from .valhalla import ValhallaClient, ValhallaError
@@ -61,9 +62,7 @@ async def tariffs(request: Request):
     return request.app.state.tariffs
 
 
-@app.post("/route")
-async def route(req: RouteRequest, request: Request):
-    st = request.app.state
+async def build_route(req: RouteRequest, st) -> dict:
     opts = truck_options(req.vehicle)
     points = [req.origin.model_dump(), *[p.model_dump() for p in req.via],
               req.destination.model_dump()]
@@ -110,3 +109,19 @@ async def route(req: RouteRequest, request: Request):
         "toll": toll,
         "warnings": warnings,
     }
+
+
+@app.post("/route")
+async def route(req: RouteRequest, request: Request):
+    return await build_route(req, request.app.state)
+
+
+@app.post("/route/gpx")
+async def route_gpx(req: RouteRequest, request: Request, maneuvers: bool = False):
+    """Тот же маршрут в виде GPX-файла: линия + старт/финиш (+ повороты при maneuvers=true)."""
+    data = await build_route(req, request.app.state)
+    name = (f"Truck Nav {req.origin.lat:.3f},{req.origin.lon:.3f} - "
+            f"{req.destination.lat:.3f},{req.destination.lon:.3f}")
+    gpx = build_gpx(data, name, with_maneuvers=maneuvers)
+    return Response(gpx, media_type="application/gpx+xml",
+                    headers={"Content-Disposition": 'attachment; filename="route.gpx"'})
