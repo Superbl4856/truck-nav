@@ -64,3 +64,9 @@ def test_validation(monkeypatch, tmp_path):
     with make_client(monkeypatch, tmp_path) as c:
         bad = {**BODY, "vehicle": {"height_m": 99}}
         assert c.post("/route", json=bad).status_code == 422
+
+
+def test_index_page(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        r = c.get("/")
+        assert r.status_code == 200 and "Truck Nav" in r.text

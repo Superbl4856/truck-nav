@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Truck Nav — планировщик рейса</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#eef1f2;--card:#fff;--fg:#17232a;--muted:#5a6b73;--line:#c9d3d7;--accent:#a4551f;--res:#17323d;--resfg:#f3f7f8;--warn:#8a5a00;--err:#a12b2b}
+@media (prefers-color-scheme:dark){:root{--bg:#10171a;--card:#1a2428;--fg:#e8eef0;--muted:#98aab1;--line:#34454c;--accent:#e39a62;--res:#21404c;--warn:#e0b050;--err:#ff8a8a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
+.app{display:grid;grid-template-columns:380px 1fr;min-height:100vh}
+aside{padding:16px;overflow-y:auto;max-height:100vh;display:flex;flex-direction:column;gap:12px}
+h1{font-size:20px;margin:0}
+.card{background:var(--card);border-radius:10px;padding:12px 14px}
+.card h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+label{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--muted)}
+input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%}
+input[type=checkbox]{width:auto}
+.chk{flex-direction:row;align-items:center;gap:6px}
+button{font:inherit;border:0;border-radius:8px;padding:9px 12px;cursor:pointer;background:var(--accent);color:#fff;font-weight:600}
+button.sec{background:var(--line);color:var(--fg)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1}
+#map{min-height:60vh;height:100%}
+.res{background:var(--res);color:var(--resfg);border-radius:10px;padding:12px 14px}
+.res .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.res small{opacity:.75;display:block}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.msg{font-size:13px;padding:8px 10px;border-radius:8px;background:var(--card)}
+.msg.err{color:var(--err)}.msg.warn{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{padding:4px 2px;border-bottom:1px solid var(--line);text-align:left}
+td.n,th.n{text-align:right}
+details summary{cursor:pointer;color:var(--muted);font-size:13px}
+ol{margin:6px 0 0;padding-left:20px;font-size:13px}
+.pt{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;font-weight:700;font-size:12px;border:2px solid #fff}
+.pt.a{background:#2b7a3d}.pt.b{background:#a12b2b}
+.hint{font-size:13px;color:var(--muted)}
+@media (max-width:800px){.app{grid-template-columns:1fr}aside{max-height:none}#map{height:60vh}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <h1>Truck Nav</h1>
+  <p class="hint" style="margin:0">Щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Маркеры можно перетаскивать.</p>
+
+  <div class="card">
+    <h2>Фактические параметры рейса</h2>
+    <div class="grid">
+      <label>Вес, т<input id="weight_t" type="number" step="0.1" value="38"></label>
+      <label>Высота, м<input id="height_m" type="number" step="0.01" value="4.0"></label>
+      <label>Ширина, м<input id="width_m" type="number" step="0.01" value="2.55"></label>
+      <label>Длина, м<input id="length_m" type="number" step="0.1" value="16.5"></label>
+      <label>Нагрузка на ось, т<input id="axle_load_t" type="number" step="0.1" value="11.5"></label>
+      <label>Число осей<input id="axle_count" type="number" step="1" value="5"></label>
+      <label class="chk"><input id="hazmat" type="checkbox">Опасный груз</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Для расчёта e-TOLL</h2>
+    <div class="grid">
+      <label>Допустимая полная масса (ДМС), т<input id="gvw_permitted_t" type="number" step="0.1" value="40"></label>
+      <label>Класс EURO<select id="euro_class"><option>6</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option><option>0</option></select></label>
+      <label>Дата рейса<input id="date" type="date"></label>
+      <label class="chk"><input id="zero_emission" type="checkbox">Нулевые выбросы</label>
+    </div>
+  </div>
+
+  <div class="row">
+    <button id="build">Построить маршрут</button>
+    <button id="undo" class="sec">Убрать точку</button>
+    <button id="clear" class="sec">Очистить</button>
+  </div>
+
+  <div id="msg"></div>
+  <div id="result"></div>
+</aside>
+<div id="map"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+const FIELDS = ["weight_t","height_m","width_m","length_m","axle_load_t","axle_count","gvw_permitted_t","euro_class"];
+const CHECKS = ["hazmat","zero_emission"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// сохранённые значения полей
+try {
+  const saved = JSON.parse(localStorage.getItem("trucknav") || "{}");
+  FIELDS.forEach(f => { if (saved[f] !== undefined) $(f).value = saved[f]; });
+  CHECKS.forEach(f => { if (saved[f] !== undefined) $(f).checked = saved[f]; });
+} catch (e) {}
+$("date").value = new Date().toISOString().slice(0, 10);
+function saveFields() {
+  try {
+    const o = {};
+    FIELDS.forEach(f => o[f] = $(f).value);
+    CHECKS.forEach(f => o[f] = $(f).checked);
+    localStorage.setItem("trucknav", JSON.stringify(o));
+  } catch (e) {}
+}
+
+const map = L.map("map").setView([52.0, 19.4], 6);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© участники OpenStreetMap"
+}).addTo(map);
+
+let markers = [], routeLayer = null, lastBody = null;
+
+function icon(i, n) {
+  const cls = i === 0 ? "a" : (i === n - 1 && n > 1 ? "b" : "");
+  const txt = i === 0 ? "A" : (i === n - 1 && n > 1 ? "B" : i);
+  return L.divIcon({className: "", html: `<div class="pt ${cls}">${txt}</div>`, iconSize: [24, 24], iconAnchor: [12, 12]});
+}
+function refreshIcons() { markers.forEach((m, i) => m.setIcon(icon(i, markers.length))); }
+function addPoint(latlng) {
+  const m = L.marker(latlng, {draggable: true}).addTo(map);
+  m.on("dragend", clearRoute);
+  markers.push(m);
+  refreshIcons();
+  clearRoute();
+}
+map.on("click", e => addPoint(e.latlng));
+$("undo").onclick = () => { const m = markers.pop(); if (m) map.removeLayer(m); refreshIcons(); clearRoute(); };
+$("clear").onclick = () => { markers.forEach(m => map.removeLayer(m)); markers = []; clearRoute(); setMsg(""); };
+
+function clearRoute() {
+  if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  $("result").innerHTML = ""; lastBody = null;
+}
+function setMsg(text, cls) { $("msg").innerHTML = text ? `<div class="msg ${cls || ""}">${esc(text)}</div>` : ""; }
+
+function decode6(s) {
+  const out = []; let i = 0, lat = 0, lon = 0;
+  while (i < s.length) {
+    for (let axis = 0; axis < 2; axis++) {
+      let shift = 0, result = 0, b;
+      do { b = s.charCodeAt(i++) - 63; result |= (b & 31) << shift; shift += 5; } while (b >= 32);
+      const d = (result & 1) ? ~(result >> 1) : (result >> 1);
+      if (axis === 0) lat += d; else lon += d;
+    }
+    out.push([lat / 1e6, lon / 1e6]);
+  }
+  return out;
+}
+
+function requestBody() {
+  const num = id => parseFloat($(id).value.replace(",", "."));
+  const pts = markers.map(m => ({lat: m.getLatLng().lat, lon: m.getLatLng().lng}));
+  return {
+    origin: pts[0], destination: pts[pts.length - 1], via: pts.slice(1, -1),
+    vehicle: {weight_t: num("weight_t"), height_m: num("height_m"), width_m: num("width_m"),
+              length_m: num("length_m"), axle_load_t: num("axle_load_t"),
+              axle_count: parseInt($("axle_count").value, 10), hazmat: $("hazmat").checked},
+    toll: {gvw_permitted_t: num("gvw_permitted_t"), euro_class: parseInt($("euro_class").value, 10),
+           zero_emission: $("zero_emission").checked},
+    language: "ru-RU", date: $("date").value || null
+  };
+}
+
+async function errorText(r) {
+  try {
+    const j = await r.json();
+    if (typeof j.detail === "string") return j.detail;
+    if (Array.isArray(j.detail)) return "Проверьте поля: " + j.detail.map(d => (d.loc || []).slice(-1) + " — " + d.msg).join("; ");
+  } catch (e) {}
+  return "Ошибка сервера (" + r.status + ")";
+}
+
+const hm = min => { const m = Math.round(min); return Math.floor(m / 60) + " ч " + String(m % 60).padStart(2, "0") + " мин"; };
+const zl = v => v.toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " zł";
+
+function render(d) {
+  const t = d.toll;
+  let h = `<div class="res"><small>Расстояние и время</small>
+    <div class="big">${d.distance_km.toLocaleString("ru-RU")} км · ${hm(d.duration_min)}</div>
+    <div class="pair"><div><small>e-TOLL</small><div class="big">${t ? zl(t.total) : "—"}</div></div>
+    <div><small>Платных км</small><div class="big">${t ? t.toll_distance_km.toLocaleString("ru-RU") : "—"}</div></div></div></div>`;
+  h += `<div class="row" style="margin-top:8px"><button id="gpx">Скачать GPX для OsmAnd</button></div>
+        <label class="chk" style="margin-top:6px"><input id="gpxman" type="checkbox">добавить в файл точки поворотов</label>`;
+  const warns = (d.warnings || []);
+  if (warns.length) h += `<div class="msg warn" style="margin-top:8px">${warns.map(esc).join("<br>")}</div>`;
+  if (t && t.sections.length) {
+    h += `<details style="margin-top:8px" open><summary>Платные участки (${t.sections.length})</summary><table>
+      <tr><th>Дорога</th><th class="n">км</th><th class="n">zł</th></tr>` +
+      t.sections.map(s => `<tr><td>${esc(s.roads.join(", ") || s.category_label)}${s.verified ? "" : " ~"}</td>
+        <td class="n">${s.km.toFixed(1)}</td><td class="n">${s.cost.toFixed(2)}</td></tr>`).join("") +
+      `</table><div class="hint">~ — оценка: участок помечен платным в карте, но его нет в списке e-TOLL.</div></details>`;
+  }
+  const man = d.legs.flatMap(l => l.maneuvers).filter(m => m.instruction);
+  h += `<details style="margin-top:8px"><summary>Повороты (${man.length})</summary><ol>` +
+       man.map(m => `<li>${esc(m.instruction)}</li>`).join("") + `</ol></details>`;
+  $("result").innerHTML = h;
+  $("gpx").onclick = downloadGpx;
+}
+
+$("build").onclick = async () => {
+  if (markers.length < 2) { setMsg("Поставьте на карте минимум две точки: старт и финиш.", "err"); return; }
+  saveFields(); setMsg("Строю маршрут…"); $("build").disabled = true;
+  if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  $("result").innerHTML = "";
+  try {
+    lastBody = requestBody();
+    const r = await fetch("/route", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
+    if (!r.ok) { setMsg(await errorText(r), "err"); return; }
+    const d = await r.json();
+    routeLayer = L.layerGroup(d.legs.map(l => L.polyline(decode6(l.shape), {color: "#c0392b", weight: 5, opacity: .85}))).addTo(map);
+    map.fitBounds(L.featureGroup(routeLayer.getLayers()).getBounds(), {padding: [30, 30]});
+    setMsg(""); render(d);
+  } catch (e) {
+    setMsg("Не удалось связаться с сервером: " + e.message, "err");
+  } finally { $("build").disabled = false; }
+};
+
+async function downloadGpx() {
+  if (!lastBody) return;
+  const q = $("gpxman").checked ? "?maneuvers=true" : "";
+  try {
+    const r = await fetch("/route/gpx" + q, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
+    if (!r.ok) { setMsg(await errorText(r), "err"); return; }
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = "route.gpx"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (e) { setMsg("Не удалось скачать файл: " + e.message, "err"); }
+}
+</script>
+</body>
+</html>

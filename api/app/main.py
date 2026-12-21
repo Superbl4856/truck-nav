@@ -5,7 +5,10 @@ from contextlib import asynccontextmanager
 from datetime import date
 
 import httpx
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 
 from .config import get_settings
 from .gpx import build_gpx
@@ -125,3 +128,8 @@ async def route_gpx(req: RouteRequest, request: Request, maneuvers: bool = False
     gpx = build_gpx(data, name, with_maneuvers=maneuvers)
     return Response(gpx, media_type="application/gpx+xml",
                     headers={"Content-Disposition": 'attachment; filename="route.gpx"'})
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
