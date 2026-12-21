@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from .gpx import encode_polyline6
+
 ROAD_CLASS_AS = {"motorway", "trunk"}
 CATEGORY_LABELS = {
     "AS": "автострады и скоростные дороги (A, S)",
@@ -103,6 +105,7 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     total = 0.0
     unverified_km = 0.0
 
+    gap = True  # между участками был неплатный отрезок (или это начало маршрута)
     for e in edges:
         km = float(e.get("length", 0))
         way_id = e.get("way_id")
@@ -112,21 +115,30 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
             cat, verified = _category_from_edge(e), False
             unverified_km += km
         else:
+            gap = True
             continue
         names = tuple(e.get("names") or [])
         cost = km * rates[cat]
         total += cost
+        coords = [tuple(c) for c in (e.get("coords") or [])]
         last = sections[-1] if sections else None
-        if last and last["_key"] == (cat, verified, names):
+        if last and not gap and last["_key"] == (cat, verified, names):
             last["km"] += km
             last["cost"] += cost
+            if last["_coords"] and coords[:1] == last["_coords"][-1:]:
+                coords = coords[1:]
+            last["_coords"] += coords
         else:
             sections.append({"_key": (cat, verified, names), "category": cat,
                              "roads": list(names), "verified": verified,
-                             "rate": rates[cat], "km": km, "cost": cost})
+                             "rate": rates[cat], "km": km, "cost": cost,
+                             "_coords": coords})
+        gap = False
 
     for s in sections:
         s.pop("_key")
+        pts = s.pop("_coords")
+        s["shape"] = encode_polyline6(pts) if len(pts) >= 2 else None
         s["km"] = round(s["km"], 3)
         s["cost"] = round(s["cost"], 2)
         s["category_label"] = CATEGORY_LABELS[s["category"]]

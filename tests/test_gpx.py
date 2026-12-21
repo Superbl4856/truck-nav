@@ -81,3 +81,13 @@ def test_saved_route_gpx(monkeypatch, tmp_path):
         assert r.status_code == 200 and b"<trkpt" in r.content
         assert "filename=" in r.headers["content-disposition"]
         assert c.get("/routes/nope/gpx").status_code == 404
+
+
+def test_gpx_has_toll_start_end_waypoints():
+    route = sample_route()
+    route["toll"] = {"total": 58.0, "sections": [
+        {"roads": ["A2"], "km": 12.3, "cost": 7.1, "verified": True, "category_label": "x",
+         "shape": encode6(PTS[:2])}]}
+    root = ET.fromstring(build_gpx(route, "Тест"))
+    names = [w.find("g:name", {"g": NS}).text for w in root.findall("g:wpt", {"g": NS})]
+    assert "e-TOLL начало: A2" in names and "e-TOLL конец: A2" in names

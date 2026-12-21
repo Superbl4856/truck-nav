@@ -69,3 +69,22 @@ def test_date_before_first_tariff_warns():
 ])
 def test_vehicle_keys(gvw, euro, zero, expected):
     assert vehicle_keys(gvw, euro, zero) == expected
+
+
+def test_sections_get_shape_and_gap_splits_sections():
+    from app.gpx import decode_polyline6
+    e1 = {**edge(1, 10), "coords": [(52.0, 17.0), (52.1, 17.1)]}
+    e2 = {**edge(1, 5), "coords": [(52.1, 17.1), (52.2, 17.2)]}
+    gap = edge(9, 3, "residential", ("ul",))
+    e3 = {**edge(1, 7), "coords": [(52.5, 17.5), (52.6, 17.6)]}
+    r = compute_toll([e1, e2, gap, e3], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)
+    assert len(r["sections"]) == 2
+    a, b = r["sections"]
+    assert a["km"] == 15.0 and len(decode_polyline6(a["shape"])) == 3
+    assert decode_polyline6(b["shape"])[0] == (52.5, 17.5)
+    assert r["total"] == round(22 * 0.58, 2)
+
+
+def test_section_without_coords_has_no_shape():
+    r = compute_toll([edge(1, 10)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)
+    assert r["sections"][0]["shape"] is None

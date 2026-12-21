@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import httpx
 
+from .gpx import decode_polyline6
+
 MILE_KM = 1.609344
 
 
@@ -57,7 +59,8 @@ class ValhallaClient:
             "units": "kilometers",
             "filters": {
                 "attributes": ["edge.way_id", "edge.length", "edge.road_class",
-                               "edge.toll", "edge.names"],
+                               "edge.toll", "edge.names", "edge.begin_shape_index",
+                               "edge.end_shape_index", "shape"],
                 "action": "include",
             },
         }
@@ -70,8 +73,12 @@ class ValhallaClient:
                 continue
             factor = MILE_KM if data.get("units") == "miles" else 1.0
             edges = data.get("edges", [])
+            coords = decode_polyline6(data["shape"]) if data.get("shape") else []
             for e in edges:
                 e["length"] = float(e.get("length", 0)) * factor
+                b, f = e.get("begin_shape_index"), e.get("end_shape_index")
+                if coords and b is not None and f is not None:
+                    e["coords"] = coords[b:f + 1]
             return edges
         assert last is not None
         raise last
