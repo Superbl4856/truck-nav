@@ -46,6 +46,18 @@ ol{margin:6px 0 0;padding-left:20px;font-size:13px}
 .legend i{display:inline-block;width:22px;height:5px;border-radius:3px;vertical-align:middle;margin-right:5px}
 tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
 .sign{background:#fff;color:#111;border:4px solid #e02424;border-radius:50%;min-width:34px;height:34px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:700 11px/1 system-ui,sans-serif;padding:0 3px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4)}.sign.dest{border-color:#f59e0b}
+.ep{display:flex;gap:8px;align-items:stretch}
+.eps{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.epr{display:flex;align-items:center;gap:6px}
+.epr input{flex:1;min-width:0}
+.dot{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font:700 12px/22px system-ui,sans-serif;text-align:center}
+.dot.a{background:#1f9d55}
+button.ib{padding:6px 9px;display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1}
+button.ib svg{width:18px;height:18px;display:block}
+#sugg{margin-top:6px}
+.sg{padding:7px 9px;border:1px solid var(--line);border-radius:6px;margin-top:4px;cursor:pointer;font-size:13px;background:var(--bg)}
+.sg:hover{border-color:var(--accent)}
+.sg small{display:block;color:var(--muted)}
 .hint{font-size:13px;color:var(--muted)}
 @media (max-width:800px){.app{grid-template-columns:1fr}aside{max-height:none}#map{height:60vh}}
 </style>
@@ -54,7 +66,21 @@ tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
 <div class="app">
 <aside>
   <h1>Truck Nav</h1>
-  <p class="hint" style="margin:0">Щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Маркеры можно перетаскивать.</p>
+  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Маркеры можно перетаскивать.</p>
+
+  <div class="card">
+    <h2>Маршрут</h2>
+    <div class="ep">
+      <div class="eps">
+        <div class="epr"><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off">
+          <button id="loc" class="sec ib" type="button" title="Моё местоположение" aria-label="Моё местоположение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div>
+        <div class="epr"><span class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
+      </div>
+      <button id="swap" class="sec ib" type="button" title="Поменять местами" aria-label="Поменять местами">⇅</button>
+    </div>
+    <div id="sugg"></div>
+    <div id="viaInfo" class="hint"></div>
+  </div>
 
   <div class="card">
     <h2>Фактические параметры рейса</h2>
@@ -134,16 +160,156 @@ function icon(i, n) {
   return L.divIcon({className: "", html: `<div class="pt ${cls}">${txt}</div>`, iconSize: [24, 24], iconAnchor: [12, 12]});
 }
 function refreshIcons() { markers.forEach((m, i) => m.setIcon(icon(i, markers.length))); }
-function addPoint(latlng) {
+let tmpB = null;  // финиш, выбранный по адресу раньше старта
+function addPoint(latlng, label) {
   const m = L.marker(latlng, {draggable: true}).addTo(map);
-  m.on("dragend", clearRoute);
+  m._label = label || null;
+  m.on("dragend", () => { m._label = null; clearRoute(); syncLabels(); });
   markers.push(m);
+  flushPending();
   refreshIcons();
   clearRoute();
+  syncLabels();
+}
+function flushPending() {
+  if (!tmpB) return;
+  const t = tmpB; tmpB = null; map.removeLayer(t);
+  addPoint(t.getLatLng(), t._label);
+}
+function makeTmpB(ll, label) {
+  if (tmpB) map.removeLayer(tmpB);
+  tmpB = L.marker(ll, {draggable: true, icon: icon(1, 2)}).addTo(map);
+  tmpB._label = label || null;
+  tmpB.on("dragend", () => { tmpB._label = null; syncLabels(); });
 }
 map.on("click", e => addPoint(e.latlng));
-$("undo").onclick = () => { const m = markers.pop(); if (m) map.removeLayer(m); refreshIcons(); clearRoute(); };
-$("clear").onclick = () => { markers.forEach(m => map.removeLayer(m)); markers = []; clearRoute(); setMsg(""); };
+$("undo").onclick = () => {
+  const m = markers.pop();
+  if (m) map.removeLayer(m); else if (tmpB) { map.removeLayer(tmpB); tmpB = null; }
+  refreshIcons(); clearRoute(); syncLabels();
+};
+$("clear").onclick = () => {
+  markers.forEach(m => map.removeLayer(m)); markers = [];
+  if (tmpB) { map.removeLayer(tmpB); tmpB = null; }
+  clearRoute(); setMsg(""); syncLabels();
+};
+
+// ---- адреса: поиск и определение места через Nominatim (OpenStreetMap) ----
+let nomiAt = 0;
+async function nomi(path) {
+  const wait = Math.max(0, nomiAt + 1100 - Date.now());
+  nomiAt = Date.now() + wait;
+  if (wait) await new Promise(r => setTimeout(r, wait));
+  const r = await fetch("https://nominatim.openstreetmap.org/" + path + "&format=jsonv2&accept-language=pl,ru");
+  if (!r.ok) throw new Error("поиск адресов недоступен (" + r.status + ")");
+  return r.json();
+}
+const coordText = ll => ll.lat.toFixed(5) + ", " + ll.lng.toFixed(5);
+function shortName(name) { return name.split(",").slice(0, 3).join(",").trim(); }
+async function reverseLabel(m) {
+  if (m._rev) return;
+  m._rev = true;
+  try {
+    const ll = m.getLatLng(), r = await nomi(`reverse?lat=${ll.lat}&lon=${ll.lng}&zoom=17`);
+    const a = r.address || {};
+    const street = [a.road, a.house_number].filter(Boolean).join(" ");
+    const town = a.city || a.town || a.village || a.municipality || "";
+    if (m._label == null && m.getLatLng().equals(ll))
+      m._label = [street, town].filter(Boolean).join(", ") || shortName(r.display_name || "") || null;
+  } catch (e) { /* без подписи остаются координаты */ }
+  m._rev = false;
+  syncLabels(true);
+}
+function setField(id, m) {
+  const el = $(id);
+  if (document.activeElement === el) return;
+  el.value = m ? (m._label || coordText(m.getLatLng())) : "";
+}
+function syncLabels(noReverse) {
+  const a = markers[0] || null, b = markers.length > 1 ? markers[markers.length - 1] : tmpB;
+  setField("from", a); setField("to", b);
+  if (!noReverse) [a, b].forEach(m => { if (m && m._label == null) reverseLabel(m); });
+  const via = Math.max(0, markers.length - 2);
+  $("viaInfo").textContent = via ? "Промежуточных точек на карте: " + via : "";
+}
+function fitAll() {
+  const pts = markers.map(m => m.getLatLng()); if (tmpB) pts.push(tmpB.getLatLng());
+  if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), {padding: [40, 40]});
+  else if (pts.length) map.setView(pts[0], 12);
+}
+function setEndpoint(which, lat, lon, label) {
+  const ll = L.latLng(lat, lon);
+  if (which === "from") {
+    if (markers.length) { markers[0].setLatLng(ll); markers[0]._label = label; clearRoute(); syncLabels(); }
+    else addPoint(ll, label);
+  } else {
+    if (markers.length >= 2) { const b = markers[markers.length - 1]; b.setLatLng(ll); b._label = label; clearRoute(); syncLabels(); }
+    else if (markers.length === 1) addPoint(ll, label);
+    else { makeTmpB(ll, label); clearRoute(); syncLabels(); }
+  }
+  fitAll();
+  if (markers.length >= 2) $("build").click();
+}
+let searchSeq = 0, searchTimer = null;
+function showSugg(which, items, msg) {
+  const box = $("sugg");
+  box.innerHTML = msg ? `<div class="hint">${esc(msg)}</div>` : items.map((it, i) =>
+    `<div class="sg" data-i="${i}"><b>${esc(shortName(it.display_name))}</b><small>${esc(it.display_name)}</small></div>`).join("");
+  box._items = items; box._which = which;
+}
+function pickSugg(i) {
+  const box = $("sugg"), it = (box._items || [])[i]; if (!it) return;
+  const which = box._which;
+  $(which).blur();
+  setEndpoint(which, parseFloat(it.lat), parseFloat(it.lon), shortName(it.display_name));
+  showSugg(which, []);
+}
+async function search(which) {
+  const q = $(which).value.trim(), my = ++searchSeq;
+  if (q.length < 3) { showSugg(which, []); return; }
+  showSugg(which, [], "Ищу…");
+  try {
+    const items = await nomi("search?limit=6&q=" + encodeURIComponent(q));
+    if (my !== searchSeq) return;
+    showSugg(which, items, items.length ? "" : "Ничего не найдено. Попробуйте добавить город.");
+  } catch (e) { if (my === searchSeq) showSugg(which, [], "Не удалось найти адрес: " + e.message); }
+}
+["from", "to"].forEach(id => {
+  const el = $(id);
+  el.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => search(id), 600); });
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault(); clearTimeout(searchTimer);
+      const box = $("sugg");
+      if (box._items && box._items.length && box._which === id) pickSugg(0); else search(id);
+    }
+  });
+  el.addEventListener("focus", () => el.select());
+  el.addEventListener("blur", () => setTimeout(() => syncLabels(true), 200));
+});
+$("sugg").addEventListener("mousedown", e => {
+  const d = e.target.closest(".sg"); if (d) { e.preventDefault(); pickSugg(+d.dataset.i); }
+});
+$("loc").onclick = () => {
+  if (!navigator.geolocation) { setMsg("Браузер не умеет определять местоположение.", "err"); return; }
+  setMsg("Определяю местоположение…");
+  navigator.geolocation.getCurrentPosition(p => {
+    setMsg(""); setEndpoint("from", p.coords.latitude, p.coords.longitude, "Моё местоположение");
+  }, err => setMsg("Не удалось определить место: " + (err.code === 1
+      ? "разрешите доступ к местоположению в браузере (значок слева от адресной строки)." : err.message), "err"),
+  {enableHighAccuracy: true, timeout: 15000});
+};
+$("swap").onclick = () => {
+  const had = lastBody !== null;
+  if (markers.length >= 2) markers.reverse();
+  else if (markers.length === 1) {
+    const m = markers.pop(); map.removeLayer(m); makeTmpB(m.getLatLng(), m._label);
+  } else if (tmpB) {
+    const t = tmpB; tmpB = null; map.removeLayer(t); addPoint(t.getLatLng(), t._label); return;
+  } else return;
+  refreshIcons(); clearRoute(); syncLabels();
+  if (had) $("build").click();
+};
 
 function clearRoute() {
   if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
