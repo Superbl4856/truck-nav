@@ -12,7 +12,8 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from .config import get_settings
-from .gpx import build_gpx
+from .gpx import build_gpx, decode_polyline6, encode_polyline6
+from .restrict import check_way, load_restrictions, restricted_sections
 from . import saved
 from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .toll import compute_toll, load_toll_ways, load_tariffs
@@ -28,6 +29,8 @@ async def lifespan(app: FastAPI):
     app.state.tariffs = load_tariffs(s["tariffs_path"])
     app.state.toll_ways, app.state.startup_warnings = load_toll_ways(
         s["toll_ways_path"], s["toll_overrides_path"])
+    app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
+    app.state.startup_warnings += r_warn
     yield
     await http.aclose()
 
@@ -57,7 +60,8 @@ async def health(request: Request):
     try:
         await request.app.state.valhalla.status()
         return {"api": "ok", "valhalla": "ok",
-                "toll_ways_loaded": len(request.app.state.toll_ways)}
+                "toll_ways_loaded": len(request.app.state.toll_ways),
+                "restricted_ways_loaded": len(request.app.state.restrictions)}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"Valhalla недоступна: {e}")
 
@@ -67,51 +71,151 @@ async def tariffs(request: Request):
     return request.app.state.tariffs
 
 
+RELAX_CODES = (442, 171, 170)  # Valhalla: маршрута для такого грузовика нет / нет подходящей дороги
+
+
+def fmt_maneuver(m: dict) -> dict:
+    return {"instruction": m.get("instruction"), "type": m.get("type"),
+            "length_km": m.get("length"), "time_s": m.get("time"),
+            "street_names": m.get("street_names", []),
+            "begin_shape_index": m.get("begin_shape_index")}
+
+
+def _join(parts: list[list]) -> tuple[list, list[int]]:
+    """Склейка списков точек без дублей на стыках; возвращает (точки, индекс начала каждой части)."""
+    out: list = []
+    starts: list[int] = []
+    for part in parts:
+        part = [tuple(p) for p in part]
+        if out and part and abs(out[-1][0] - part[0][0]) < 5e-6 and abs(out[-1][1] - part[0][1]) < 5e-6:
+            part = part[1:]
+            starts.append(len(out) - 1)
+        else:
+            starts.append(len(out))
+        out += part
+    return out, starts
+
+
+async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str, vehicle):
+    """Обычный (auto) маршрут начинается/кончается в запретной зоне. Эти «хвосты» оставляем
+    как есть (они потом будут красными), а середину строим настоящим грузовым маршрутом."""
+    restr = st.restrictions
+    legal = [k for k, e in enumerate(edges)
+             if check_way(restr.get(e.get("way_id")), vehicle) is None]
+    if not legal:
+        return None
+    i, j = legal[0], legal[-1]
+    if i == 0 and j == len(edges) - 1:
+        return None
+    a, b = edges[i].get("coords"), edges[j].get("coords")
+    if not a or not b:
+        return None
+    try:
+        trip = await st.valhalla.route(
+            [{"lat": a[0][0], "lon": a[0][1]}, {"lat": b[-1][0], "lon": b[-1][1]}], opts, language)
+        mleg = trip["legs"][0]
+        mid_edges = await st.valhalla.trace_edges(mleg["shape"], opts)
+    except ValhallaError:
+        return None
+
+    head, _ = _join([e.get("coords", []) for e in edges[:i]])
+    tail, _ = _join([e.get("coords", []) for e in edges[j + 1:]])
+    coords, starts = _join([head, decode_polyline6(mleg["shape"]), tail])
+
+    kh, kt = edges[i].get("begin_shape_index"), edges[j].get("end_shape_index")
+    mans = []
+    if i > 0 and kh is not None:
+        mans += [m for m in leg["maneuvers"] if (m.get("begin_shape_index") or 0) < kh]
+    for m in mleg["maneuvers"]:
+        if (i > 0 and m.get("type") in (1, 2, 3)) or (j < len(edges) - 1 and m.get("type") in (4, 5, 6)):
+            continue
+        mans.append({**m, "begin_shape_index": (m.get("begin_shape_index") or 0) + starts[1]})
+    if j < len(edges) - 1 and kt is not None:
+        mans += [{**m, "begin_shape_index": starts[2] + (m["begin_shape_index"] - kt)}
+                 for m in leg["maneuvers"] if (m.get("begin_shape_index") or 0) > kt]
+
+    side_km = sum(float(e.get("length", 0)) for e in edges[:i] + edges[j + 1:])
+    rl = leg["summary"]
+    per_km = rl["time"] / rl["length"] if rl["length"] else 0
+    km = side_km + mleg["summary"]["length"]
+    sec = mleg["summary"]["time"] + per_km * side_km
+    new_leg = {"shape": encode_polyline6(coords), "distance_km": round(km, 2),
+               "duration_min": round(sec / 60, 1), "maneuvers": [fmt_maneuver(m) for m in mans]}
+    return new_leg, edges[:i] + mid_edges + edges[j + 1:]
+
+
 async def build_route(req: RouteRequest, st) -> dict:
     opts = truck_options(req.vehicle)
     points = [req.origin.model_dump(), *[p.model_dump() for p in req.via],
               req.destination.model_dump()]
 
+    relaxed = False
     try:
         trip = await st.valhalla.route(points, opts, req.language)
     except ValhallaError as e:
-        raise http_error(e)
+        if e.code not in RELAX_CODES:
+            raise http_error(e)
+        try:  # маршрут без ограничений грузовика — чтобы показать, где именно нельзя
+            trip = await st.valhalla.route(points, {}, req.language, costing="auto")
+        except ValhallaError:
+            raise http_error(e)
+        relaxed = True
+    t_costing, t_opts = ("auto", {}) if relaxed else ("truck", opts)
 
     legs, edges, warnings = [], [], list(st.startup_warnings)
-    toll, toll_ok = None, True
+    toll, trace_ok = None, True
     for leg in trip["legs"]:
-        legs.append({
-            "shape": leg["shape"],  # polyline, точность 6 знаков
-            "distance_km": round(leg["summary"]["length"], 2),
-            "duration_min": round(leg["summary"]["time"] / 60, 1),
-            "maneuvers": [{
-                "instruction": m.get("instruction"),
-                "type": m.get("type"),
-                "length_km": m.get("length"),
-                "time_s": m.get("time"),
-                "street_names": m.get("street_names", []),
-                "begin_shape_index": m.get("begin_shape_index"),
-            } for m in leg.get("maneuvers", [])],
-        })
-        if toll_ok:
-            try:
-                edges += await st.valhalla.trace_edges(leg["shape"], opts)
-            except ValhallaError:
-                toll_ok = False
+        leg_d = {"shape": leg["shape"],  # polyline, точность 6 знаков
+                 "distance_km": round(leg["summary"]["length"], 2),
+                 "duration_min": round(leg["summary"]["time"] / 60, 1),
+                 "maneuvers": [fmt_maneuver(m) for m in leg.get("maneuvers", [])]}
+        leg_edges = None
+        try:
+            leg_edges = await st.valhalla.trace_edges(leg["shape"], t_opts, costing=t_costing)
+        except ValhallaError:
+            if trace_ok:
                 warnings.append("Не удалось определить платные участки — "
                                 "стоимость проезда не рассчитана.")
+            trace_ok = False
+        if relaxed and leg_edges and st.restrictions:
+            stitched = await stitch_leg(leg, leg_edges, st, opts, req.language, req.vehicle)
+            if stitched:
+                leg_d, leg_edges = stitched
+        legs.append(leg_d)
+        edges += leg_edges or []
 
-    if toll_ok:
+    if trace_ok:
         toll = compute_toll(edges, st.toll_ways, st.tariffs,
                             req.toll.gvw_permitted_t, req.toll.euro_class,
                             req.toll.zero_emission, req.date or date.today())
         warnings = warnings + toll["warnings"]
 
+    restricted = restricted_sections(edges, st.restrictions, req.vehicle) if st.restrictions else []
+    forb = sum(s["km"] for s in restricted if s["kind"] == "forbidden")
+    dest = sum(s["km"] for s in restricted if s["kind"] == "destination")
+    if relaxed:
+        warnings.insert(0, "Полностью разрешённого для вашего грузовика маршрута между этими точками "
+                           "нет (старт или финиш в запретной зоне, либо нет объезда). Маршрут "
+                           "построен по обычным дорогам, запретные участки отмечены красным.")
+    if forb > 0:
+        warnings.append(f"Запрещено для вашего грузовика (по данным карты): {forb:.1f} км — "
+                        "красные участки. Ориентируйтесь на знаки.")
+    if dest > 0:
+        warnings.append(f"Только для местной доставки: {dest:.1f} км — оранжевые участки.")
+    if relaxed and st.restrictions and forb == 0:
+        warnings.append("Карта не показывает, чем именно ограничен проезд: смотрите знаки.")
+
+    distance = (round(sum(l["distance_km"] for l in legs), 2) if relaxed
+                else round(trip["summary"]["length"], 2))
+    duration = (round(sum(l["duration_min"] for l in legs), 1) if relaxed
+                else round(trip["summary"]["time"] / 60, 1))
     return {
-        "distance_km": round(trip["summary"]["length"], 2),
-        "duration_min": round(trip["summary"]["time"] / 60, 1),
+        "distance_km": distance,
+        "duration_min": duration,
         "legs": legs,
         "toll": toll,
+        "restricted": restricted,
+        "relaxed": relaxed,
         "warnings": warnings,
     }
 

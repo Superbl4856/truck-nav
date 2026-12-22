@@ -13,7 +13,7 @@ class FakeValhalla:
     async def status(self):
         return {"version": "fake"}
 
-    async def route(self, points, truck_options, language):
+    async def route(self, points, truck_options, language, costing="truck"):
         if self.route_error:
             raise self.route_error
         self.last_options = truck_options
@@ -23,7 +23,7 @@ class FakeValhalla:
                                          "length": 1.2, "time": 60,
                                          "street_names": ["A2"], "begin_shape_index": 0}]}]}
 
-    async def trace_edges(self, shape, truck_options):
+    async def trace_edges(self, shape, truck_options, costing="truck"):
         return [{"way_id": 100, "length": 100.0, "road_class": "motorway", "names": ["A2"]},
                 {"way_id": 555, "length": 20.5, "road_class": "residential", "names": ["ul. X"]}]
 
@@ -33,6 +33,7 @@ def make_client(monkeypatch, tmp_path):
     ways.write_text(json.dumps({"ways": {"100": "AS"}}))
     monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
     monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
+    monkeypatch.setenv("RESTRICTED_WAYS_PATH", str(tmp_path / "restr.json"))
     from app.main import app
     return TestClient(app)
 

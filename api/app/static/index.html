@@ -125,7 +125,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19, attribution: "© участники OpenStreetMap"
 }).addTo(map);
 
-let markers = [], routeLayer = null, lastBody = null, tollLayers = [];
+let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLayers = [];
 
 function icon(i, n) {
   const cls = i === 0 ? "a" : (i === n - 1 && n > 1 ? "b" : "");
@@ -207,8 +207,18 @@ function render(d) {
         <td class="n">${s.km.toFixed(1)}</td><td class="n">${s.cost.toFixed(2)}</td></tr>`).join("") +
       `</table><div class="hint">~ — оценка: участок помечен платным в карте, но его нет в списке e-TOLL.</div></details>`;
   }
-  if (t) h += `<div class="legend"><span><i style="background:#c0392b"></i>маршрут</span>
-    <span><i style="background:#0a84ff"></i>платный участок e-TOLL</span></div>
+  const rs = d.restricted || [];
+  if (rs.length) {
+    h += `<details style="margin-top:8px" open><summary>Запрещено или ограничено (${rs.length})</summary><table>
+      <tr><th>Где и почему</th><th class="n">км</th></tr>` +
+      rs.map((s, i) => `<tr class="sec" data-r="${i}"><td><b style="color:${s.kind === "forbidden" ? "#e02424" : "#d97706"}">${s.kind === "forbidden" ? "ЗАПРЕТ" : "Только доставка"}</b>
+        ${esc(s.roads.join(", ") || "дорога без названия")}<br><small>${esc(s.reasons.join("; "))}</small></td>
+        <td class="n">${s.km.toFixed(1)}</td></tr>`).join("") + `</table></details>`;
+  }
+  h += `<div class="legend"><span><i style="background:#1f9d55"></i>без e-TOLL</span>
+    <span><i style="background:#0a84ff"></i>платный участок e-TOLL</span>
+    <span><i style="background:#e02424"></i>запрещено вам</span>
+    ${rs.some(s => s.kind === "destination") ? '<span><i style="background:#f59e0b"></i>только местная доставка</span>' : ""}</div>
     <div class="hint">Белые кружки — где e-TOLL начинается и заканчивается. Нажмите строку таблицы, чтобы увидеть участок на карте.</div>`;
   const man = d.legs.flatMap(l => l.maneuvers).filter(m => m.instruction);
   h += `<details style="margin-top:8px"><summary>Повороты (${man.length})</summary><ol>` +
@@ -216,7 +226,7 @@ function render(d) {
   $("result").innerHTML = h;
   $("gpx").onclick = downloadGpx;
   document.querySelectorAll("tr.sec").forEach(tr => tr.onclick = () => {
-    const l = tollLayers[+tr.dataset.i];
+    const l = tr.dataset.r !== undefined ? restrLayers[+tr.dataset.r] : tollLayers[+tr.dataset.i];
     if (l) map.fitBounds(l.getBounds(), {padding: [60, 60]});
   });
 }
@@ -231,7 +241,7 @@ $("build").onclick = async () => {
     const r = await fetch("/route", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
     if (!r.ok) { setMsg(await errorText(r), "err"); return; }
     const d = await r.json();
-    routeLayer = L.layerGroup(d.legs.map(l => L.polyline(decode6(l.shape), {color: "#c0392b", weight: 5, opacity: .85}))).addTo(map);
+    routeLayer = L.layerGroup(d.legs.map(l => L.polyline(decode6(l.shape), {color: "#1f9d55", weight: 5, opacity: .9}))).addTo(map);
     tollLayers = [];
     if (d.toll) d.toll.sections.forEach((sec, i) => {
       if (!sec.shape) { tollLayers.push(null); return; }
@@ -242,6 +252,14 @@ $("build").onclick = async () => {
       const dot = (pt, txt) => L.circleMarker(pt, {radius: 7, color: "#0a84ff", weight: 3, fillColor: "#fff", fillOpacity: 1}).bindTooltip(txt + ": " + road);
       const g = L.layerGroup([line, dot(pts[0], "Начало e-TOLL"), dot(pts[pts.length - 1], "Конец e-TOLL")]);
       g.addTo(routeLayer); tollLayers.push(line);
+    });
+    restrLayers = [];
+    (d.restricted || []).forEach(sec => {
+      if (!sec.shape) { restrLayers.push(null); return; }
+      const bad = sec.kind === "forbidden", col = bad ? "#e02424" : "#f59e0b";
+      const info = `${bad ? "ЗАПРЕТ" : "Только местная доставка"}: ${sec.roads.join(", ") || "дорога"} — ${sec.reasons.join("; ")} (${sec.km.toFixed(1)} км)`;
+      const line = L.polyline(decode6(sec.shape), {color: col, weight: 9, opacity: .95}).bindTooltip(info, {sticky: true});
+      line.addTo(routeLayer); restrLayers.push(line);
     });
     map.fitBounds(L.featureGroup(d.legs.map((l, i) => L.polyline(decode6(l.shape)))).getBounds(), {padding: [30, 30]});
     setMsg(""); render(d);

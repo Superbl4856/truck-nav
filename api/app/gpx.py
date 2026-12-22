@@ -88,6 +88,16 @@ def build_gpx(route: dict, name: str, with_maneuvers: bool = False) -> bytes:
             _wpt(root, *pts[0], f"e-TOLL начало: {road}"[:60], info)
             _wpt(root, *pts[-1], f"e-TOLL конец: {road}"[:60], info)
 
+    for sec in route.get("restricted") or []:
+        if not sec.get("shape") or sec.get("kind") != "forbidden":
+            continue
+        pts = decode_polyline6(sec["shape"])
+        if pts:
+            road = ", ".join(sec.get("roads") or []) or "участок"
+            why = "; ".join(sec.get("reasons") or [])
+            _wpt(root, *pts[0], f"ЗАПРЕТ начало: {road}"[:60], f"{road}: {why}")
+            _wpt(root, *pts[-1], f"ЗАПРЕТ конец: {road}"[:60], f"{road}: {why}")
+
     if with_maneuvers:
         for leg, pts in zip(route["legs"], legs):
             for m in leg["maneuvers"]:

@@ -40,22 +40,24 @@ class ValhallaClient:
         r.raise_for_status()
         return r.json()
 
-    async def route(self, points: list[dict], truck_options: dict, language: str) -> dict:
+    async def route(self, points: list[dict], truck_options: dict, language: str,
+                    costing: str = "truck") -> dict:
         payload = {
             "locations": [{"lat": p["lat"], "lon": p["lon"], "type": "break"} for p in points],
-            "costing": "truck",
-            "costing_options": {"truck": truck_options},
+            "costing": costing,
+            "costing_options": {costing: truck_options},
             "directions_options": {"units": "kilometers", "language": language},
         }
         data = await self._post("/route", payload)
         return data["trip"]
 
-    async def trace_edges(self, encoded_polyline: str, truck_options: dict) -> list[dict]:
+    async def trace_edges(self, encoded_polyline: str, truck_options: dict,
+                          costing: str = "truck") -> list[dict]:
         """Рёбра дорожного графа вдоль маршрута: way_id, длина (км), класс, имена, toll."""
         base = {
             "encoded_polyline": encoded_polyline,
-            "costing": "truck",
-            "costing_options": {"truck": truck_options},
+            "costing": costing,
+            "costing_options": {costing: truck_options},
             "units": "kilometers",
             "filters": {
                 "attributes": ["edge.way_id", "edge.length", "edge.road_class",
