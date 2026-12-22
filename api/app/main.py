@@ -96,27 +96,60 @@ def _join(parts: list[list]) -> tuple[list, list[int]]:
     return out, starts
 
 
+def _midpoint(coords: list) -> tuple[float, float]:
+    """Точка на середине ломаной (для «обойти это ребро»)."""
+    seg = [(coords[k], coords[k + 1]) for k in range(len(coords) - 1)]
+    if not seg:
+        return tuple(coords[0])
+    (a, b) = seg[len(seg) // 2]
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+
+async def find_mid(a, b, st, opts: dict, language: str, vehicle):
+    """Маршрут между двумя разрешёнными точками. Сначала настоящий грузовой (Valhalla);
+    если его нет, то обычный, в обход рёбер, где грузовику нельзя по тегам карты."""
+    pts = [{"lat": a[0], "lon": a[1]}, {"lat": b[0], "lon": b[1]}]
+    try:
+        mleg = (await st.valhalla.route(pts, opts, language))["legs"][0]
+        return mleg, await st.valhalla.trace_edges(mleg["shape"], opts)
+    except ValhallaError:
+        pass
+    best, excl = None, []
+    for _ in range(4):
+        try:
+            mleg = (await st.valhalla.route(pts, {}, language, costing="auto",
+                                            exclude=excl or None))["legs"][0]
+            medges = await st.valhalla.trace_edges(mleg["shape"], {}, costing="auto")
+        except ValhallaError:
+            break
+        best = (mleg, medges)
+        bad = [e for e in medges if e.get("coords")
+               and check_way(st.restrictions.get(e.get("way_id")), vehicle)]
+        if not bad:
+            break
+        excl = (excl + [_midpoint(e["coords"]) for e in bad])[:50]
+    return best
+
+
 async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str, vehicle):
-    """Обычный (auto) маршрут начинается/кончается в запретной зоне. Эти «хвосты» оставляем
-    как есть (они потом будут красными), а середину строим настоящим грузовым маршрутом."""
+    """Обычный (auto) маршрут может начинаться/кончаться в запретной зоне — эти «хвосты»
+    остаются как есть (будут красными). Всё между первым и последним разрешённым ребром
+    пересчитывается: грузовым маршрутом, а если его нет, то в обход запретных дорог."""
     restr = st.restrictions
-    legal = [k for k, e in enumerate(edges)
-             if check_way(restr.get(e.get("way_id")), vehicle) is None]
+    flags = [check_way(restr.get(e.get("way_id")), vehicle) is not None for e in edges]
+    legal = [k for k, f in enumerate(flags) if not f]
     if not legal:
         return None
     i, j = legal[0], legal[-1]
-    if i == 0 and j == len(edges) - 1:
+    if i == 0 and j == len(edges) - 1 and not any(flags):
         return None
     a, b = edges[i].get("coords"), edges[j].get("coords")
     if not a or not b:
         return None
-    try:
-        trip = await st.valhalla.route(
-            [{"lat": a[0][0], "lon": a[0][1]}, {"lat": b[-1][0], "lon": b[-1][1]}], opts, language)
-        mleg = trip["legs"][0]
-        mid_edges = await st.valhalla.trace_edges(mleg["shape"], opts)
-    except ValhallaError:
+    found = await find_mid(a[0], b[-1], st, opts, language, vehicle)
+    if not found:
         return None
+    mleg, mid_edges = found
 
     head, _ = _join([e.get("coords", []) for e in edges[:i]])
     tail, _ = _join([e.get("coords", []) for e in edges[j + 1:]])

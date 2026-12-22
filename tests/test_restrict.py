@@ -59,7 +59,7 @@ class FakeRelaxed:
     async def status(self):
         return {}
 
-    async def route(self, points, opts, language, costing="truck"):
+    async def route(self, points, opts, language, costing="truck", exclude=None):
         self.calls.append((costing, len(points)))
         if costing == "truck" and len(points) == 2 and points[0]["lat"] == 52.0:
             raise ValhallaError(400, 442, "No path")
@@ -114,3 +114,57 @@ def test_relaxed_route_marks_forbidden_start(monkeypatch, tmp_path):
         assert any("Запрещено" in w for w in d["warnings"])
         gpx = c.post("/route/gpx", json=BODY).content.decode()
         assert "ЗАПРЕТ начало" in gpx
+
+
+Q = [(52.0, 17.0), (52.1, 17.1), (52.2, 17.2), (52.3, 17.3)]
+R = [(52.0, 17.0), (52.1, 17.3), (52.3, 17.3)]
+
+
+class FakeDetour:
+    """Концы разрешены, посередине запретное ребро; грузового пути нет, в обход есть."""
+    def __init__(self):
+        self.excludes = []
+
+    async def status(self):
+        return {}
+
+    async def route(self, points, opts, language, costing="truck", exclude=None):
+        if costing == "truck":
+            raise ValhallaError(400, 442, "No path")
+        self.excludes.append(exclude)
+        pts = R if exclude else Q
+        return {"summary": {"length": 30, "time": 1800}, "legs": [{
+            "shape": encode6(pts), "summary": {"length": 30, "time": 1800}, "maneuvers": []}]}
+
+    async def trace_edges(self, shape, opts, costing="truck"):
+        pts = decode_polyline6(shape)
+        if len(pts) == 4:
+            return [{"way_id": 1, "length": 10.0, "coords": Q[0:2]},
+                    {"way_id": 7, "length": 10.0, "names": ["Wiadukt"], "coords": Q[1:3]},
+                    {"way_id": 3, "length": 10.0, "coords": Q[2:4]}]
+        return [{"way_id": 4, "length": 15.0, "coords": R[0:2]},
+                {"way_id": 5, "length": 15.0, "coords": R[1:3]}]
+
+
+def test_detour_around_forbidden_middle(monkeypatch, tmp_path):
+    ways = tmp_path / "w.json"; ways.write_text(json.dumps({"ways": {}}))
+    restr = tmp_path / "r.json"; restr.write_text(json.dumps({"ways": {"7": {"h": 3.5}}}))
+    monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
+    monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
+    monkeypatch.setenv("RESTRICTED_WAYS_PATH", str(restr))
+    from app.main import app
+    body = {**BODY, "destination": {"lat": 52.3, "lon": 17.3}}
+    with TestClient(app) as c:
+        fake = FakeDetour()
+        c.app.state.valhalla = fake
+        d = c.post("/route", json=body).json()
+        assert d["relaxed"] is True and d["restricted"] == []
+        assert len(decode_polyline6(d["legs"][0]["shape"])) == 3
+        assert fake.excludes[-1] and len(fake.excludes[-1]) == 1
+        assert abs(fake.excludes[-1][0][0] - 52.15) < 1e-6  # середина запретного ребра
+
+
+def test_sign_text():
+    kind, why, sign = check_way({"h": 3.5}, V)
+    assert kind == "forbidden" and sign == "↕3.5 м"
+    assert check_way({"hgv": "no"}, V)[2] == "✕"

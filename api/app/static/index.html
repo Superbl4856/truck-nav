@@ -45,6 +45,7 @@ ol{margin:6px 0 0;padding-left:20px;font-size:13px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .legend i{display:inline-block;width:22px;height:5px;border-radius:3px;vertical-align:middle;margin-right:5px}
 tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
+.sign{background:#fff;color:#111;border:4px solid #e02424;border-radius:50%;min-width:34px;height:34px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:700 11px/1 system-ui,sans-serif;padding:0 3px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4)}.sign.dest{border-color:#f59e0b}
 .hint{font-size:13px;color:var(--muted)}
 @media (max-width:800px){.app{grid-template-columns:1fr}aside{max-height:none}#map{height:60vh}}
 </style>
@@ -260,6 +261,8 @@ $("build").onclick = async () => {
       const info = `${bad ? "ЗАПРЕТ" : "Только местная доставка"}: ${sec.roads.join(", ") || "дорога"} — ${sec.reasons.join("; ")} (${sec.km.toFixed(1)} км)`;
       const line = L.polyline(decode6(sec.shape), {color: col, weight: 9, opacity: .95}).bindTooltip(info, {sticky: true});
       line.addTo(routeLayer); restrLayers.push(line);
+      const pts = decode6(sec.shape), txt = sec.sign === "dest" ? "→" : (sec.sign || "✕");
+      L.marker(pts[0], {icon: L.divIcon({className: "", html: `<div class="sign${bad ? "" : " dest"}">${esc(txt)}</div>`, iconSize: [34, 34], iconAnchor: [17, 17]}), zIndexOffset: 500}).bindTooltip(info).addTo(routeLayer);
     });
     map.fitBounds(L.featureGroup(d.legs.map((l, i) => L.polyline(decode6(l.shape)))).getBounds(), {padding: [30, 30]});
     setMsg(""); render(d);

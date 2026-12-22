@@ -41,13 +41,15 @@ class ValhallaClient:
         return r.json()
 
     async def route(self, points: list[dict], truck_options: dict, language: str,
-                    costing: str = "truck") -> dict:
+                    costing: str = "truck", exclude: list[tuple] | None = None) -> dict:
         payload = {
             "locations": [{"lat": p["lat"], "lon": p["lon"], "type": "break"} for p in points],
             "costing": costing,
             "costing_options": {costing: truck_options},
             "directions_options": {"units": "kilometers", "language": language},
         }
+        if exclude:  # обойти рёбра, к которым привязаны эти точки (lat, lon)
+            payload["exclude_locations"] = [{"lat": la, "lon": lo} for la, lo in exclude]
         data = await self._post("/route", payload)
         return data["trip"]
 
