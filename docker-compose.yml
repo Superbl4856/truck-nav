@@ -39,4 +39,4 @@ services:
     working_dir: /work
     volumes:
       - .:/work
-    command: sh -c "pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json"
+    command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json"
