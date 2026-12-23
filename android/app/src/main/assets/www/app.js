@@ -312,7 +312,7 @@ $("pvDemo").onclick = () => startNav(true);
 // ---------- голос ----------
 function say(t) {
   t = clean(t); if (!t) return;
-  S.lastSaid = t; $("said").textContent = t;
+  S.lastSaid = t;
   if (!S.muted) native.speak(t);
 }
 function setMuted(v) { S.muted = v; ls("muted", v ? "1" : "0"); $("btnMute").textContent = v ? "🔇" : "🔊"; if (v && A) A.stopSpeak(); }
