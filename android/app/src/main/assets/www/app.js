@@ -178,6 +178,7 @@ function initMap() {
     S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: [19.4, 52.1], zoom: 5.4,
       attributionControl: false, fadeDuration: 0, maxPitch: 60});
     S.map.on("style.load", addRouteLayers);
+    S.map.on("styledata", () => { if (S.geo && S.map.isStyleLoaded() && !S.map.getSource("route")) addRouteLayers(); });
     S.map.on("dragstart", () => { if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
     S.map.on("error", e => console.log("map error", e && e.error && e.error.message));
   } catch (e) { S.map = null; showHomeMsg("Карта не запустилась: " + e.message, true); }
@@ -251,7 +252,7 @@ function show(mode) {
   $("preview").hidden = mode !== "preview";
   $("hud").hidden = mode !== "nav";
 }
-function applyStyle() { if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night, S.layer)); }
+function applyStyle() { if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night, S.layer), {diff: false}); }
 function showLayers() {
   document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.classList.toggle("on", b.dataset.l === S.layer));
   $("layerMenu").hidden = false;
