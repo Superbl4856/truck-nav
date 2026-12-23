@@ -761,17 +761,48 @@ function addRestrLayers() {
   m.addLayer({id: "rdb-line", type: "line", source: "rdb", minzoom: 8, filter: ["==", ["geometry-type"], "LineString"],
     layout: {"line-cap": "round", "line-join": "round"},
     paint: {"line-color": col, "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 12, 4, 17, 9]}}, before);
-  m.addLayer({id: "rdb-pt", type: "circle", source: "rdb", minzoom: 11.5, filter: ["==", ["geometry-type"], "Point"],
-    paint: {"circle-color": col, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
-            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, 9, 15, 16]}}, before);
-  m.addLayer({id: "rdb-txt", type: "symbol", source: "rdb", minzoom: 13, filter: ["==", ["geometry-type"], "Point"],
-    layout: {"text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true,
-             "text-ignore-placement": true}, paint: {"text-color": "#fff"}}, before);
+  ensureBadgeImages();
+  const slots = (kind) => { const o = ["match", ["get", "slot"]]; [-3, -2, -1, 0, 1, 2, 3].forEach(k => o.push(k, ["literal", kind(k)])); o.push(["literal", [0, 0]]); return o; };
+  m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 11.5, filter: ["==", ["geometry-type"], "Point"],
+    layout: {"icon-image": ["match", ["get", "kind"], "forbidden", "rb-red", "rb-orange"], "icon-size": 0.6,
+             "icon-allow-overlap": true, "icon-ignore-placement": true,
+             "icon-offset": slots(k => [k * 21.7, 0]),
+             "text-field": ["step", ["zoom"], "", 13, ["get", "label"]], "text-font": ["Noto Sans Bold"], "text-size": 10,
+             "text-allow-overlap": true, "text-ignore-placement": true, "text-offset": slots(k => [k * 1.3, 0])},
+    paint: {"text-color": "#fff"}}, before);
+}
+function ensureBadgeImages() {
+  [["rb-red", "#e5484d"], ["rb-orange", "#f08a24"]].forEach(([name, color]) => {
+    if (S.map.hasImage(name)) return;
+    const c = document.createElement("canvas"); c.width = c.height = 40;
+    const g = c.getContext("2d");
+    g.beginPath(); g.arc(20, 20, 18, 0, 2 * Math.PI); g.fillStyle = color; g.fill();
+    g.lineWidth = 3; g.strokeStyle = "#fff"; g.stroke();
+    S.map.addImage(name, g.getImageData(0, 0, 40, 40));
+  });
+}
+function prepRestr(g) {  // значки в одной точке раскладываем рядом друг с другом
+  const at = {};
+  g.features.forEach(f => {
+    if (f.geometry.type !== "Point") return;
+    const k = f.geometry.coordinates[0].toFixed(5) + "," + f.geometry.coordinates[1].toFixed(5);
+    (at[k] = at[k] || []).push(f);
+  });
+  Object.values(at).forEach(list => {
+    const seen = {}, uniq = [];
+    list.forEach(f => { const id = f.properties.kind + f.properties.label; if (!(id in seen)) { seen[id] = uniq.length; uniq.push(f); } });
+    const n = Math.min(uniq.length, 4);
+    list.forEach(f => {
+      const i = Math.min(seen[f.properties.kind + f.properties.label], 3);
+      f.properties.slot = n === 1 ? 0 : (2 * i - (n - 1));
+    });
+  });
+  return g;
 }
 function loadRestrFromDevice() {
   if (!restrFileSize()) return;
   fetch("/files/restrictions.json").then(r => r.ok ? r.json() : Promise.reject()).then(g => {
-    S.restr = g; if (S.map) { if (S.map.isStyleLoaded()) addRestrLayers(); else S.map.once("idle", addRestrLayers); }
+    S.restr = prepRestr(g); if (S.map) { if (S.map.isStyleLoaded()) addRestrLayers(); else S.map.once("idle", addRestrLayers); }
     renderRestrState();
   }).catch(() => { S.restr = null; renderRestrState(); });
 }
@@ -797,7 +828,7 @@ $("btnRestr").onclick = () => {
   ls("ip", $("ip").value.trim());
   $("restrState").textContent = "Загрузка запретных участков…";
   if (!A) { fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))
-      .then(g => { S.restr = g; addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
+      .then(g => { S.restr = prepRestr(g); addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
   native.downloadFile(base + "/map/restrictions?" + vehicleQuery(), "restrictions.json", (ok, text) => {
     if (!ok) { renderRestrState(); showHomeMsg("Не удалось загрузить запретные участки: " + text, true); return; }
     loadRestrFromDevice();
