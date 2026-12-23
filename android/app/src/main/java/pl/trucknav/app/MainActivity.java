@@ -656,14 +656,20 @@ public class MainActivity extends Activity {
     }
 
     /** Перебирает адреса /24 в сетях телефона (Wi-Fi, раздача, USB-модем) и ищет наш сервер. */
-    private static JSONArray scanLan() throws Exception {
+    private static JSONObject scanLan() throws Exception {
         final List<String> targets = new ArrayList<String>();
         final List<String> own = new ArrayList<String>();
+        final List<String> seen = new ArrayList<String>();
         Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
         while (ifs != null && ifs.hasMoreElements()) {
             NetworkInterface ni = ifs.nextElement();
             String name = ni.getName().toLowerCase(Locale.ROOT);
             if (!ni.isUp() || ni.isLoopback()) continue;
+            Enumeration<InetAddress> all = ni.getInetAddresses();
+            while (all.hasMoreElements()) {
+                InetAddress x = all.nextElement();
+                if (x instanceof Inet4Address) seen.add(name + "=" + x.getHostAddress());
+            }
             if (!(name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan")
                     || name.startsWith("softap") || name.startsWith("eth") || name.startsWith("rndis")
                     || name.startsWith("usb") || name.startsWith("p2p"))) continue;
@@ -681,7 +687,15 @@ public class MainActivity extends Activity {
             }
         }
         final JSONArray found = new JSONArray();
-        if (targets.isEmpty()) return found;
+        JSONObject result = new JSONObject();
+        JSONArray own_ = new JSONArray();
+        for (String o : own) own_.put(o);
+        JSONArray seen_ = new JSONArray();
+        for (String x : seen) seen_.put(x);
+        result.put("seen", seen_);
+        result.put("found", found);
+        result.put("own", own_);
+        if (targets.isEmpty()) return result;
         ExecutorService ex = Executors.newFixedThreadPool(48);
         for (final String ip : targets) {
             ex.execute(new Runnable() {
@@ -711,7 +725,7 @@ public class MainActivity extends Activity {
         }
         ex.shutdown();
         ex.awaitTermination(15, TimeUnit.SECONDS);
-        return found;
+        return result;
     }
 
     private static String httpGet(String url) throws IOException {

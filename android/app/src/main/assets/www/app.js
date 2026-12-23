@@ -515,9 +515,11 @@ $("btnFind").onclick = () => {
   const id = S.cbId++;
   S.cbs[id] = (ok, text) => {
     $("btnFind").disabled = false; $("btnFind").textContent = "Найти ноутбук"; $("laptopList").innerHTML = "";
-    let found = []; try { found = ok ? JSON.parse(text) : []; } catch (e) { /* пусто */ }
+    let found = [], info = {}; try { info = ok ? JSON.parse(text) : {}; found = info.found || []; } catch (e) { /* пусто */ }
     if (!found.length) {
-      showHomeMsg("Ноутбук не найден. Проверьте: ноутбук и телефон в одной сети (раздача с телефона или Wi-Fi), на ноутбуке запущен сервер, порт 8080 открыт в брандмауэре Windows.", true);
+      const own = (info.own || []).join(", "), seen = (info.seen || []).join(", ");
+      showHomeMsg("Ноутбук не найден. " + (own ? "Проверены сети телефона: " + own + ". " : "Телефон не подключён ни к одной подходящей сети (видны адреса: " + (seen || "нет") + "). ")
+        + "Откройте в браузере телефона http://АДРЕС_НОУТБУКА:8080/health. Если страница не открывается, порт 8080 закрыт брандмауэром Windows.", true);
       return;
     }
     if (found.length > 1) {
