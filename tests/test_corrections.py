@@ -132,3 +132,34 @@ def test_sync_endpoints(monkeypatch, tmp_path):
         full = c.post("/corrections/sync", json={"items": []}).json()
         assert full[0]["deleted"] is True
         assert c.delete("/corrections/nope").status_code == 404
+
+
+def test_restrictions_geojson_chains_and_labels():
+    from app.restrict import restrictions_geojson, badge_label
+    restr = {1: {"hgv": "no"}, 2: {"hgv": "no"}, 3: {"h": 3.5}, 4: {"w": 44}}
+    geo = {1: [[52.0, 17.0], [52.0, 17.001]], 2: [[52.0, 17.001], [52.0, 17.002]],
+           3: [[52.1, 17.0], [52.1, 17.001]], 4: [[52.2, 17.0], [52.2, 17.001]]}
+    fc = restrictions_geojson(restr, geo, Vehicle(height_m=4.0, weight_t=40))
+    lines = [f for f in fc["features"] if f["geometry"]["type"] == "LineString"]
+    assert len(lines) == 2  # ways 1+2 склеены; way 4 (44 т > 40 т) не запрещён
+    banned = next(f for f in lines if f["properties"]["label"] == "X")
+    assert len(banned["geometry"]["coordinates"]) == 3
+    assert {f["properties"]["role"] for f in fc["features"] if f["geometry"]["type"] == "Point"} == {"start", "end"}
+    assert any(f["properties"]["label"] == "H3.5" for f in lines)
+    assert [badge_label(x) for x in ("7.5 т", "↔2.2 м", "12 м", "8 т/ось", "dest")] == ["7.5t", "W2.2", "L12", "A8", "dest"]
+    assert len(restrictions_geojson(restr, geo, Vehicle(height_m=4.0), bbox=(17.0, 52.05, 17.01, 52.15))["features"]) == 3
+
+
+def test_map_restrictions_endpoint(monkeypatch, tmp_path):
+    ways = tmp_path / "w.json"; ways.write_text(json.dumps({"ways": {}}))
+    restr = tmp_path / "r.json"; restr.write_text(json.dumps({"ways": {"1": {"hgv": "no"}}}))
+    geo = tmp_path / "g.json"; geo.write_text(json.dumps({"ways": {"1": [[52.0, 17.0], [52.0, 17.1]]}}))
+    monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
+    monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
+    monkeypatch.setenv("RESTRICTED_WAYS_PATH", str(restr))
+    monkeypatch.setenv("RESTRICTED_GEO_PATH", str(geo))
+    from app.main import app
+    with TestClient(app) as c:
+        d = c.get("/map/restrictions?weight_t=40").json()
+        assert len(d["features"]) == 3
+        assert c.get("/map/restrictions?bbox=1,2,3").status_code == 400

@@ -5,7 +5,10 @@ from contextlib import asynccontextmanager
 import json
 from datetime import date, datetime
 
+from typing import Optional
+
 import httpx
+from starlette.middleware.gzip import GZipMiddleware
 from pathlib import Path
 from urllib.parse import quote
 
@@ -16,7 +19,8 @@ from .config import get_settings
 from . import corrections as corr
 from .gpx import build_gpx, decode_polyline6, encode_polyline6
 from .corrections import near_any
-from .restrict import check_way, load_restrictions, restricted_sections
+from .restrict import (check_way, load_geometry, load_restrictions, restricted_sections,
+                       restrictions_geojson)
 from . import saved
 from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .toll import compute_toll, load_toll_ways, load_tariffs
@@ -33,6 +37,7 @@ async def lifespan(app: FastAPI):
     app.state.toll_ways, app.state.startup_warnings = load_toll_ways(
         s["toll_ways_path"], s["toll_overrides_path"])
     app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
+    app.state.restricted_geo = load_geometry(s["restricted_geo_path"])
     app.state.startup_warnings += r_warn
     app.state.corrections_path = s["corrections_path"]
     yield
@@ -40,6 +45,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Truck Nav API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 
 def truck_options(v: Vehicle) -> dict:
@@ -425,6 +431,26 @@ async def corrections_delete(cid: str, request: Request):
     if not corr.remove(request.app.state.corrections_path, cid):
         raise HTTPException(404, "Отметка не найдена")
     return {"ok": True}
+
+
+@app.get("/map/restrictions")
+async def map_restrictions(request: Request, weight_t: float = 40, height_m: float = 4.0,
+                           width_m: float = 2.55, length_m: float = 16.5, axle_load_t: float = 11.5,
+                           bbox: Optional[str] = None):
+    """Запретные для этого грузовика дороги в виде GeoJSON (линии + значки в начале и конце)."""
+    st = request.app.state
+    if not st.restricted_geo:
+        raise HTTPException(404, "Геометрия запретных дорог не создана. На ноутбуке выполните: "
+                                 "docker compose run --rm extract")
+    try:
+        v = Vehicle(weight_t=weight_t, height_m=height_m, width_m=width_m, length_m=length_m,
+                    axle_load_t=axle_load_t)
+        box = tuple(float(x) for x in bbox.split(",")) if bbox else None
+        if box is not None and len(box) != 4:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Неверные параметры")
+    return restrictions_geojson(st.restrictions, st.restricted_geo, v, box)
 
 
 @app.get("/map/info")

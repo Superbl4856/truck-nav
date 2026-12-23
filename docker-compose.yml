@@ -25,6 +25,7 @@ services:
       - TOLL_WAYS_PATH=/data/toll_ways.json
       - TOLL_OVERRIDES_PATH=/data/toll_overrides.json
       - RESTRICTED_WAYS_PATH=/data/restricted_ways.json
+      - RESTRICTED_GEO_PATH=/data/restricted_geo.json
       - MAP_PATH=/map/poland.mbtiles
       - SAVED_ROUTES_PATH=/saved/routes.json
       - CORRECTIONS_PATH=/saved/corrections.json
@@ -43,7 +44,7 @@ services:
     working_dir: /work
     volumes:
       - .:/work
-    command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json --restrictions data/restricted_ways.json"
+    command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json --restrictions data/restricted_ways.json --geometry data/restricted_geo.json"
 
   tiles:
     # Одноразовая задача: оффлайн-карта Польши для приложения (запуск: docker compose run --rm tiles).

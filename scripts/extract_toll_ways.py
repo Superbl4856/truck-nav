@@ -106,7 +106,44 @@ def restriction_of(tags) -> Optional[dict]:
     return r or None
 
 
-def extract(pbf_path: str, restrictions: Optional[dict] = None, **opts) -> dict:
+NON_ROAD = {"track", "path", "footway", "cycleway", "steps", "pedestrian", "bridleway", "corridor",
+            "construction", "proposed", "raceway", "bus_guideway", "platform", "elevator"}
+
+
+def draw_worthy(tags, r: dict) -> bool:
+    """Нужна ли дорога на карте запретов: не тропа, и не частный подъезд с одним лишь acc=no."""
+    hw = tags.get("highway")
+    if not hw or hw in NON_ROAD:
+        return False
+    if hw == "service" and set(r) <= {"acc"}:
+        return False
+    return True
+
+
+def collect_geometry(pbf_path: str, refs: dict) -> dict:
+    """Второй проход: координаты только тех узлов, что нужны запретным дорогам.
+    refs {way_id: [node_id...]} -> {way_id: [[lat, lon], ...]} (5 знаков после запятой)."""
+    import osmium
+
+    need = {n for lst in refs.values() for n in lst}
+    pos: dict[int, tuple] = {}
+
+    class Nodes(osmium.SimpleHandler):
+        def node(self, n):
+            if n.id in need and n.location.valid():
+                pos[n.id] = (round(n.location.lat, 5), round(n.location.lon, 5))
+
+    Nodes().apply_file(pbf_path)
+    geo = {}
+    for wid, lst in refs.items():
+        pts = [list(pos[n]) for n in lst if n in pos]
+        if len(pts) >= 2:
+            geo[str(wid)] = pts
+    return geo
+
+
+def extract(pbf_path: str, restrictions: Optional[dict] = None, refs: Optional[dict] = None,
+            **opts) -> dict:
     """Платные участки {way_id: категория}. Если передан словарь restrictions,
     в него же попутно собираются ограничения {way_id: restriction_of(...)}."""
     import osmium  # импорт здесь, чтобы тесты classify_way не требовали osmium
@@ -125,6 +162,8 @@ def extract(pbf_path: str, restrictions: Optional[dict] = None, **opts) -> dict:
                 r = restriction_of(tags)
                 if r:
                     restrictions[str(w.id)] = r
+                    if refs is not None and draw_worthy(tags, r):
+                        refs[w.id] = [n.ref for n in w.nodes]
 
     Handler().apply_file(pbf_path)
     return ways
@@ -138,6 +177,8 @@ def main() -> int:
     ap.add_argument("--restrictions", metavar="OUT",
                     help="заодно сохранить ограничения для грузовиков (hgv=no, maxweight, "
                          "maxheight...) в этот файл")
+    ap.add_argument("--geometry", metavar="OUT",
+                    help="сохранить геометрию запретных дорог (для показа на карте), нужен --restrictions")
     ap.add_argument("--include-links", action="store_true",
                     help="считать платными съезды/развязки (*_link)")
     ap.add_argument("--assume-motorways-toll", action="store_true",
@@ -145,12 +186,18 @@ def main() -> int:
     args = ap.parse_args()
 
     restr: Optional[dict] = {} if args.restrictions else None
-    ways = extract(args.pbf, restrictions=restr, include_links=args.include_links,
+    refs: Optional[dict] = {} if (args.geometry and args.restrictions) else None
+    ways = extract(args.pbf, restrictions=restr, refs=refs, include_links=args.include_links,
                    assume_motorways=args.assume_motorways_toll)
     if args.restrictions:
         with open(args.restrictions, "w", encoding="utf-8") as f:
             json.dump({"generated_from": args.pbf, "ways": restr}, f, separators=(",", ":"))
         print(f"Дорог с ограничениями для грузовиков: {len(restr)}. Сохранено: {args.restrictions}")
+    if refs is not None:
+        geo = collect_geometry(args.pbf, refs)
+        with open(args.geometry, "w", encoding="utf-8") as f:
+            json.dump({"ways": geo}, f, separators=(",", ":"))
+        print(f"Геометрия запретных дорог: {len(geo)}. Сохранено: {args.geometry}")
     counts = Counter(ways.values())
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"generated_from": args.pbf, "counts": dict(counts), "ways": ways},

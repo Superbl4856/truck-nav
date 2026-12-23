@@ -10,3 +10,4 @@ data/restricted_ways.json
 android/.gradle/
 android/build/
 android/app/build/
+data/restricted_geo.json

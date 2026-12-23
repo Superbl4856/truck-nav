@@ -77,3 +77,100 @@ def restricted_sections(edges: list[dict], restrictions: dict[int, dict], v, all
         s["shape"] = encode_polyline6(pts) if len(pts) >= 2 else None
         s["km"] = round(s["km"], 3)
     return out
+
+
+# ---------- запретные дороги для показа на карте ----------
+
+def load_geometry(path: str) -> dict[int, list]:
+    p = Path(path)
+    if not p.is_file():
+        return {}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    return {int(k): v for k, v in data.get("ways", {}).items()}
+
+
+def badge_label(sign: str) -> str:
+    """Короткая подпись для знака на карте (латиница: в шрифте приложения нет стрелок)."""
+    if sign == "✕":
+        return "X"
+    if sign == "dest":
+        return "dest"
+    if sign.startswith("↕"):
+        return "H" + sign[1:].replace(" м", "")
+    if sign.startswith("↔"):
+        return "W" + sign[1:].replace(" м", "")
+    if sign.endswith(" т/ось"):
+        return "A" + sign[:-6]
+    if sign.endswith(" т"):
+        return sign[:-2] + "t"
+    if sign.endswith(" м"):
+        return "L" + sign[:-2]
+    return sign
+
+
+def _key(pt) -> tuple:
+    return (round(pt[0], 5), round(pt[1], 5))
+
+
+def _chains(ways: list[list]) -> list[list]:
+    """Склеивает ломаные, стыкующиеся концами (по двое), в цепочки дороги."""
+    ends: dict[tuple, list[int]] = {}
+    for i, w in enumerate(ways):
+        for pt in (w[0], w[-1]):
+            ends.setdefault(_key(pt), []).append(i)
+    used = [False] * len(ways)
+
+    def partner(pt, me):
+        c = [j for j in ends.get(_key(pt), []) if j != me and not used[j]]
+        return c[0] if len(c) == 1 else None
+
+    out = []
+    for i, w in enumerate(ways):
+        if used[i]:
+            continue
+        used[i] = True
+        chain = list(w)
+        for _ in range(2):  # вперёд, затем назад
+            while True:
+                j = partner(chain[-1], i)
+                if j is None:
+                    break
+                used[j] = True
+                nxt = ways[j]
+                if _key(nxt[0]) != _key(chain[-1]):
+                    nxt = nxt[::-1]
+                chain += nxt[1:]
+                i = j
+            chain.reverse()
+            i = -1
+        out.append(chain)
+    return out
+
+
+def restrictions_geojson(restrictions: dict[int, dict], geo: dict[int, list], v,
+                         bbox: Optional[tuple] = None) -> dict:
+    """GeoJSON для карты: линии запретных дорог (красные/оранжевые) и значки в начале и конце каждой.
+    bbox = (запад, юг, восток, север) в градусах; None — вся Польша."""
+    groups: dict[tuple, list[list]] = {}
+    for wid, r in restrictions.items():
+        pts = geo.get(wid)
+        if not pts:
+            continue
+        res = check_way(r, v)
+        if not res:
+            continue
+        if bbox:
+            w, s, e, n = bbox
+            if not any(s <= p[0] <= n and w <= p[1] <= e for p in pts):
+                continue
+        groups.setdefault((res[0], badge_label(res[2])), []).append(pts)
+    feats = []
+    for (kind, label), ways in groups.items():
+        for chain in _chains(ways):
+            props = {"kind": kind, "label": label}
+            feats.append({"type": "Feature", "properties": props, "geometry": {
+                "type": "LineString", "coordinates": [[p[1], p[0]] for p in chain]}})
+            for role, pt in (("start", chain[0]), ("end", chain[-1])):
+                feats.append({"type": "Feature", "properties": {**props, "role": role}, "geometry": {
+                    "type": "Point", "coordinates": [pt[1], pt[0]]}})
+    return {"type": "FeatureCollection", "features": feats}
