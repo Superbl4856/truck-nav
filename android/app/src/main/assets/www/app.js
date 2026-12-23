@@ -383,7 +383,6 @@ function stopNav() {
   if (S.map) S.map.easeTo({bearing: 0, pitch: 0, padding: {top: 0, bottom: 0, left: 0, right: 0}, duration: 400});
   if (S.route) { show("preview"); fitRoute(S.route); } else show("home");
 }
-$("btnStop").onclick = () => { $("confirm").hidden = false; };
 $("cNo").onclick = () => { $("confirm").hidden = true; };
 $("cYes").onclick = stopNav;
 $("btnMute").onclick = () => setMuted(!S.muted);
