@@ -58,7 +58,7 @@ const clean = t => String(t || "").replace(/\s+/g, " ").replace(/\s+([.,])/g, "$
 
 // ---------- состояние ----------
 const S = {
-  map: null, hasTiles: false, night: ls("night") === "1", headUp: true, follow: true, muted: ls("muted") === "1",
+  map: null, hasTiles: false, night: ls("night") === "1", layer: ls("layer") || "map", headUp: true, follow: true, muted: ls("muted") === "1",
   route: null, geo: null, nav: null, mode: "home", gpsOn: null, markers: [], me: null, lastHeading: 0,
   lastSaid: "", lastFix: null, cbs: {}, cbId: 1, watchId: null
 };
@@ -175,7 +175,7 @@ function mapInfo() { try { return A ? JSON.parse(A.mapInfo()) : {exists: false, 
 function initMap() {
   S.hasTiles = mapInfo().exists;
   try {
-    S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night), center: [19.4, 52.1], zoom: 5.4,
+    S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: [19.4, 52.1], zoom: 5.4,
       attributionControl: false, fadeDuration: 0, maxPitch: 60});
     S.map.on("style.load", addRouteLayers);
     S.map.on("dragstart", () => { if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
@@ -251,7 +251,13 @@ function show(mode) {
   $("preview").hidden = mode !== "preview";
   $("hud").hidden = mode !== "nav";
 }
+function applyStyle() { if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night, S.layer)); }
+function showLayers() {
+  document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.classList.toggle("on", b.dataset.l === S.layer));
+  $("layerMenu").hidden = false;
+}
 window.__back = function () {
+  if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
   if (S.nav) { $("confirm").hidden = false; return true; }
   if (S.mode === "preview") { closePreview(); return true; }
@@ -367,9 +373,15 @@ $("btnNorth").onclick = () => {
   S.headUp = !S.headUp; $("btnNorth").textContent = S.headUp ? "⬆" : "N";
   if (S.lastFix) followCamera(S.lastFix, S.lastPos);
 };
+$("btnLayers").onclick = showLayers;
+$("pvLayers").onclick = showLayers;
+$("lmClose").onclick = () => { $("layerMenu").hidden = true; };
+document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.onclick = () => {
+  S.layer = b.dataset.l; ls("layer", S.layer); applyStyle(); $("layerMenu").hidden = true;
+});
 $("btnNight").onclick = () => {
   S.night = !S.night; ls("night", S.night ? "1" : "0");
-  if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night));
+  applyStyle();
 };
 $("btnRecenter").onclick = () => { S.follow = true; $("btnRecenter").hidden = true; if (S.lastFix) followCamera(S.lastFix, S.lastPos); };
 document.querySelectorAll("#demobar button").forEach(b => b.onclick = () => { if (S.nav) S.nav.x = +b.dataset.x; });
@@ -601,7 +613,7 @@ window.__native = {
   onMapDone(ok, msg) {
     S.hasTiles = mapInfo().exists; renderChips();
     if (!ok) showHomeMsg("Карта: " + msg, true);
-    else { showHomeMsg(S.hasTiles ? "Карта готова." : "Карта удалена."); if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night)); }
+    else { showHomeMsg(S.hasTiles ? "Карта готова." : "Карта удалена."); applyStyle(); }
   }
 };
 

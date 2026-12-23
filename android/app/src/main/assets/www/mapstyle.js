@@ -1,5 +1,20 @@
 // Стиль карты под схему OpenMapTiles (тайлы делает planetiler). Без иконок: нужны только шрифты.
-function makeStyle(hasTiles, night) {
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+function rasterStyle(layer) {
+  const r = (path, max) => ({type: "raster", tileSize: 256, maxzoom: max, tiles: [ESRI + path + "/MapServer/tile/{z}/{y}/{x}"],
+    attribution: "Esri, Maxar, Earthstar Geographics"});
+  const sources = {sat: r("World_Imagery", 19)}, layers = [
+    {id: "bg", type: "background", paint: {"background-color": "#0b0f12"}},
+    {id: "sat", type: "raster", source: "sat"}];
+  if (layer === "hybrid") {
+    sources.ref1 = r("Reference/World_Transportation", 17);
+    sources.ref2 = r("Reference/World_Boundaries_and_Places", 17);
+    layers.push({id: "ref1", type: "raster", source: "ref1"}, {id: "ref2", type: "raster", source: "ref2"});
+  }
+  return {version: 8, sources, layers};
+}
+function makeStyle(hasTiles, night, layer) {
+  if (layer === "sat" || layer === "hybrid") return rasterStyle(layer);
   const C = night ? {
     bg: "#1a2127", water: "#10263a", wood: "#1c2d26", grass: "#1f2f29", farm: "#222c28", res: "#222a31",
     ind: "#262b30", park: "#1f3a2c", bld: "#2a323a", txt: "#d4dde2", halo: "#1a2127", bnd: "#7c8c97",

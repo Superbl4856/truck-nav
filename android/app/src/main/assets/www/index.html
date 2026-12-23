@@ -25,6 +25,7 @@
   <div id="side">
     <button id="btnMute" class="round" aria-label="Голос">🔊</button>
     <button id="btnNorth" class="round" aria-label="Север сверху">⬆</button>
+    <button id="btnLayers" class="round" aria-label="Слои карты">🗺</button>
     <button id="btnNight" class="round" aria-label="Ночной режим">☾</button>
     <button id="btnRecenter" class="round" hidden aria-label="К моей позиции">◎</button>
   </div>
@@ -38,6 +39,15 @@
   </div>
 </div>
 
+<div id="layerMenu" class="sheet" hidden>
+  <div class="h2">Слои карты</div>
+  <div class="row">
+    <button data-l="map">Схема</button><button data-l="sat">Спутник</button><button data-l="hybrid">Гибрид</button>
+  </div>
+  <div id="lmHint">Спутник и гибрид работают только с интернетом. Схема работает без интернета, если загружена карта.</div>
+  <div class="row"><button id="lmClose">Закрыть</button></div>
+</div>
+
 <!-- просмотр маршрута -->
 <div id="preview" class="sheet" hidden>
   <div id="pvName" class="h2"></div>
@@ -46,6 +56,7 @@
   <div class="row">
     <button id="pvGo" class="primary">Поехали</button>
     <button id="pvDemo">Демо-проезд</button>
+    <button id="pvLayers">Слои</button>
     <button id="pvClose">Назад</button>
   </div>
 </div>

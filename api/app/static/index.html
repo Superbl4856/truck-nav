@@ -148,9 +148,20 @@ function saveFields() {
 }
 
 const map = L.map("map").setView([52.0, 19.4], 6);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "© участники OpenStreetMap"
-}).addTo(map);
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+const esri = (p, max) => L.tileLayer(ESRI + p + "/MapServer/tile/{z}/{y}/{x}", {maxZoom: 19, maxNativeZoom: max,
+  attribution: "Esri, Maxar, Earthstar Geographics"});
+const baseOSM = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© участники OpenStreetMap"});
+const baseSat = esri("World_Imagery", 19);
+const baseHybrid = L.layerGroup([esri("World_Imagery", 19), esri("Reference/World_Transportation", 17),
+  esri("Reference/World_Boundaries_and_Places", 17)]);
+const bases = {"Схема": baseOSM, "Спутник": baseSat, "Гибрид": baseHybrid};
+let baseName = "Схема";
+try { const b = localStorage.getItem("trucknav_layer"); if (bases[b]) baseName = b; } catch (e) {}
+bases[baseName].addTo(map);
+L.control.layers(bases, null, {position: "topright", collapsed: false}).addTo(map);
+map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.name); } catch (err) {} });
 
 let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLayers = [];
 

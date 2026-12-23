@@ -66,3 +66,8 @@ button.round{width:56px;height:56px;border-radius:50%;padding:0;font-size:22px;b
 .pin{width:30px;height:30px;border-radius:50%;color:#fff;font:700 14px/26px system-ui;text-align:center;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .sign{background:#fff;color:#111;border:4px solid #e5484d;border-radius:50%;min-width:34px;height:34px;display:flex;align-items:center;justify-content:center;font:700 11px/1 system-ui;padding:0 3px;white-space:nowrap}
 .sign.dest{border-color:#f5a524}
+
+#layerMenu{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-radius:20px 20px 0 0;padding:16px 16px max(16px,env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.5)}
+#layerMenu[hidden]{display:none}
+#layerMenu button.on{outline:3px solid #4da3ff}
+#lmHint{opacity:.7;font-size:14px;margin:10px 0}
