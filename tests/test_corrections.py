@@ -145,8 +145,8 @@ def test_restrictions_geojson_chains_and_labels():
     banned = next(f for f in lines if f["properties"]["label"] == "X")
     assert len(banned["geometry"]["coordinates"]) == 3
     assert {f["properties"]["role"] for f in fc["features"] if f["geometry"]["type"] == "Point"} == {"start", "end"}
-    assert any(f["properties"]["label"] == "H3.5" for f in lines)
-    assert [badge_label(x) for x in ("7.5 т", "↔2.2 м", "12 м", "8 т/ось", "dest")] == ["7.5t", "W2.2", "L12", "A8", "dest"]
+    assert any(f["properties"]["label"] == "В3.5" for f in lines)
+    assert [badge_label(x) for x in ("7.5 т", "↔2.2 м", "12 м", "8 т/ось", "dest")] == ["7.5т", "Ш2.2", "Д12", "О8", "дост"]
     assert len(restrictions_geojson(restr, geo, Vehicle(height_m=4.0), bbox=(17.0, 52.05, 17.01, 52.15))["features"]) == 3
 
 

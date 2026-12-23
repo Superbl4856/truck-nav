@@ -90,21 +90,21 @@ def load_geometry(path: str) -> dict[int, list]:
 
 
 def badge_label(sign: str) -> str:
-    """Короткая подпись для знака на карте (латиница: в шрифте приложения нет стрелок)."""
+    """Короткая подпись для знака на карте (русские буквы есть в шрифте приложения, стрелок нет)."""
     if sign == "✕":
         return "X"
     if sign == "dest":
-        return "dest"
+        return "дост"
     if sign.startswith("↕"):
-        return "H" + sign[1:].replace(" м", "")
+        return "В" + sign[1:].replace(" м", "")
     if sign.startswith("↔"):
-        return "W" + sign[1:].replace(" м", "")
+        return "Ш" + sign[1:].replace(" м", "")
     if sign.endswith(" т/ось"):
-        return "A" + sign[:-6]
+        return "О" + sign[:-6]
     if sign.endswith(" т"):
-        return sign[:-2] + "t"
+        return sign[:-2] + "т"
     if sign.endswith(" м"):
-        return "L" + sign[:-2]
+        return "Д" + sign[:-2]
     return sign
 
 

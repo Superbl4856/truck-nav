@@ -24,7 +24,11 @@ echo [2/4] Копирую новые файлы (ваши данные и кар
 robocopy "%TEMP%\truck-nav-x\truck-nav-main" "C:\truck-nav" /E /XD data valhalla_data map saved .git >nul
 if errorlevel 8 goto err
 echo [3/4] Готовлю данные о запретных дорогах (несколько минут, не закрывайте окно)...
-docker compose run --rm extract || goto err
+if exist C:\truck-nav\data\restricted_geo.json (
+  echo Данные о запретных дорогах уже есть, пропускаю.
+) else (
+  docker compose run --rm extract || goto err
+)
 echo [4/4] Перезапускаю сервер навигатора...
 docker compose up -d --build api || goto err
 echo.
