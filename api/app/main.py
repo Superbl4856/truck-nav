@@ -423,7 +423,9 @@ async def corrections_sync(body: dict, request: Request):
     items = body.get("items")
     if not isinstance(items, list) or len(items) > 2000:
         raise HTTPException(400, "Ожидается {\"items\": [...]}")
-    return corr.merge(request.app.state.corrections_path, items)
+    clean_items = [c for c in (corr.clean(i) for i in items) if c]
+    await corr.fill_paths(clean_items, request.app.state.valhalla)
+    return corr.merge(request.app.state.corrections_path, clean_items)
 
 
 @app.delete("/corrections/{cid}")

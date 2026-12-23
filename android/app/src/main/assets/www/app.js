@@ -185,6 +185,7 @@ function initMap() {
     S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: [19.4, 52.1], zoom: 5.4,
       attributionControl: false, fadeDuration: 0, maxPitch: 60});
     S.map.on("style.load", addRestrLayers);
+    S.map.on("style.load", addCorrLayers);
     S.map.on("style.load", addRouteLayers);
     S.map.on("styledata", () => { if (S.restr && S.map.isStyleLoaded() && !S.map.getSource("rdb")) addRestrLayers(); });
     S.map.on("styledata", () => { if (S.geo && S.map.isStyleLoaded() && !S.map.getSource("route")) addRouteLayers(); });
@@ -284,6 +285,7 @@ function showLayers() {
   $("layerMenu").hidden = false;
 }
 window.__back = function () {
+  if (!$("pickHint").hidden) { $("pickHint").click(); return true; }
   if (!$("signMenu").hidden) { $("signMenu").hidden = true; return true; }
   if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
@@ -660,15 +662,35 @@ const corr = {
   }
 };
 S.cmarkers = []; S.cdraft = null;
+function corrSegGeo() {
+  return {type: "FeatureCollection", features: corr.active().filter(c => c.lat2 != null).map(c => ({
+    type: "Feature", properties: {dashed: c.path ? 0 : 1},
+    geometry: {type: "LineString", coordinates: (c.path || [[c.lat, c.lon], [c.lat2, c.lon2]]).map(p => [p[1], p[0]])}}))};
+}
+function addCorrLayers() {
+  const m = S.map; if (!m) return;
+  if (m.getSource("cseg")) { m.getSource("cseg").setData(corrSegGeo()); return; }
+  m.addSource("cseg", {type: "geojson", data: corrSegGeo()});
+  const before = m.getLayer("route-casing") ? "route-casing" : undefined;
+  const w = ["interpolate", ["linear"], ["zoom"], 8, 2, 12, 5, 17, 10];
+  m.addLayer({id: "cseg-line", type: "line", source: "cseg", filter: ["==", ["get", "dashed"], 0],
+    layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#e5484d", "line-width": w}}, before);
+  m.addLayer({id: "cseg-dash", type: "line", source: "cseg", filter: ["==", ["get", "dashed"], 1],
+    paint: {"line-color": "#e5484d", "line-width": 4, "line-dasharray": [2, 2]}}, before);
+}
 function renderCorrMarkers() {
   S.cmarkers.forEach(m => m.remove()); S.cmarkers = [];
   if (!S.map) return;
+  if (S.map.isStyleLoaded()) addCorrLayers();
   corr.active().forEach(c => {
-    const d = document.createElement("div");
-    d.className = "cpin " + c.kind;
-    d.textContent = c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
-    d.addEventListener("click", ev => { ev.stopPropagation(); openSignMenu(c.lat, c.lon, c); });
-    S.cmarkers.push(new maplibregl.Marker({element: d}).setLngLat([c.lon, c.lat]).addTo(S.map));
+    const pts = [[c.lat, c.lon]].concat(c.lat2 != null ? [[c.lat2, c.lon2]] : []);
+    pts.forEach(p => {
+      const d = document.createElement("div");
+      d.className = "cpin " + c.kind;
+      d.textContent = c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
+      d.addEventListener("click", ev => { ev.stopPropagation(); openSignMenu(c.lat, c.lon, c); });
+      S.cmarkers.push(new maplibregl.Marker({element: d}).setLngLat([p[1], p[0]]).addTo(S.map));
+    });
   });
 }
 function renderCorrHome() {
@@ -681,7 +703,13 @@ function signRender() {
   document.querySelectorAll("#smKind [data-k]").forEach(b => b.classList.toggle("on", b.dataset.k === d.kind));
   document.querySelectorAll("#smSigns [data-s]").forEach(b => b.classList.toggle("on", b.dataset.s === d.sign));
   $("smSignWrap").hidden = d.kind !== "deny";
+  $("smSeg").hidden = d.kind !== "deny";
   $("smValWrap").hidden = d.sign === "other";
+  $("smSegInfo").textContent = d.lat2 != null
+    ? "Участок до точки " + d.lat2.toFixed(5) + ", " + d.lon2.toFixed(5) + (d.path ? " (дорога найдена ноутбуком)" : " (после синхронизации ноутбук найдёт дорогу)")
+    : "Нужна вся улица? Укажите, где она заканчивается.";
+  $("smEnd").textContent = d.lat2 != null ? "Изменить конец участка" : "Указать конец участка";
+  $("smEndClear").hidden = d.lat2 == null;
   $("smUnit").textContent = SIGN_UNIT[d.sign] ? "(" + SIGN_UNIT[d.sign] + ")" : "";
 }
 function openSignMenu(lat, lon, existing) {
@@ -690,12 +718,29 @@ function openSignMenu(lat, lon, existing) {
   $("smPos").textContent = (existing ? "Отметка · " : "Новая отметка · ") + lat.toFixed(5) + ", " + lon.toFixed(5);
   $("smVal").value = S.cdraft.value != null ? String(S.cdraft.value) : "";
   $("smNote").value = S.cdraft.note || "";
-  $("smDel").hidden = !existing; $("smErr").hidden = true;
+  $("smDel").hidden = !(existing && corr.list().some(c => c.id === existing.id && !c.deleted)); $("smErr").hidden = true;
   signRender(); $("signMenu").hidden = false;
 }
 document.querySelectorAll("#smKind [data-k]").forEach(b => b.onclick = () => { S.cdraft.kind = b.dataset.k; signRender(); });
 document.querySelectorAll("#smSigns [data-s]").forEach(b => b.onclick = () => { S.cdraft.sign = b.dataset.s; signRender(); });
-$("smCancel").onclick = () => { $("signMenu").hidden = true; };
+$("smCancel").onclick = () => { $("signMenu").hidden = true; S.cdraft = null; };
+function captureDraft() {
+  const d = S.cdraft; d.note = $("smNote").value.trim().slice(0, 100);
+  const v = parseFloat($("smVal").value.replace(",", ".")); d.value = v > 0 ? v : null;
+}
+$("smEnd").onclick = () => {
+  captureDraft(); S.cdraft.pickEnd = true; $("signMenu").hidden = true; $("pickHint").hidden = false;
+};
+$("pickHint").onclick = () => { $("pickHint").hidden = true; if (S.cdraft) { delete S.cdraft.pickEnd; openSignMenu(S.cdraft.lat, S.cdraft.lon, S.cdraft); } };
+$("smEndClear").onclick = () => { const d = S.cdraft; ["lat2", "lon2", "path", "mids", "endChanged"].forEach(k => delete d[k]); signRender(); };
+function onMapPoint(lat, lon) {
+  const d = S.cdraft;
+  if (d && d.pickEnd) {
+    delete d.pickEnd; d.lat2 = lat; d.lon2 = lon; d.endChanged = true; $("pickHint").hidden = true;
+    openSignMenu(d.lat, d.lon, d); return;
+  }
+  openSignMenu(lat, lon);
+}
 $("smSave").onclick = () => {
   const d = S.cdraft; if (!d) return;
   let v = null;
@@ -704,9 +749,10 @@ $("smSave").onclick = () => {
     if (!(v > 0 && v <= 100)) { $("smErr").textContent = "Введите число со знака, например 3.9."; $("smErr").hidden = false; return; }
   }
   d.value = d.kind === "deny" ? v : null;
-  if (d.kind === "allow") d.sign = "other";
+  if (d.kind === "allow") { d.sign = "other"; ["lat2", "lon2", "path", "mids"].forEach(k => delete d[k]); }
   d.note = $("smNote").value.trim().slice(0, 100);
   d.updated = Date.now(); d.deleted = false;
+  if (d.endChanged) { delete d.path; delete d.mids; delete d.endChanged; }
   corr.upsert(d); $("signMenu").hidden = true;
   renderCorrMarkers(); renderCorrHome();
 };
@@ -730,7 +776,8 @@ $("btnCorrSync").onclick = () => {
   native.postText(base + "/corrections/sync", JSON.stringify({items: corr.list()}), (ok, text) => {
     if (!ok) { showHomeMsg("Не удалось синхронизировать: " + text, true); return; }
     let remote = []; try { remote = JSON.parse(text); } catch (e) { showHomeMsg("Ноутбук ответил непонятно.", true); return; }
-    const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)) m[c.id] = c; });
+    const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)
+      || ((c.updated || 0) === (m[c.id].updated || 0) && c.path && !m[c.id].path)) m[c.id] = c; });
     corr.save(Object.values(m)); renderCorrMarkers(); renderCorrHome();
     showHomeMsg("Синхронизировано. Отметок: " + corr.active().length + ". Постройте маршруты на ноутбуке заново, чтобы они учли отметки.");
   });
@@ -742,10 +789,10 @@ function setupLongPress() {
   S.map.on("touchstart", e => {
     cancel();
     if (e.originalEvent && e.originalEvent.touches && e.originalEvent.touches.length > 1) return;
-    lp = setTimeout(() => { lp = null; openSignMenu(e.lngLat.lat, e.lngLat.lng); }, 650);
+    lp = setTimeout(() => { lp = null; onMapPoint(e.lngLat.lat, e.lngLat.lng); }, 650);
   });
   ["touchend", "touchcancel", "dragstart"].forEach(ev => S.map.on(ev, cancel));
-  S.map.on("contextmenu", e => openSignMenu(e.lngLat.lat, e.lngLat.lng));
+  S.map.on("contextmenu", e => onMapPoint(e.lngLat.lat, e.lngLat.lng));
   renderCorrMarkers();
 }
 
@@ -763,12 +810,12 @@ function addRestrLayers() {
     paint: {"line-color": col, "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 12, 4, 17, 9]}}, before);
   ensureBadgeImages();
   const slots = (kind) => { const o = ["match", ["get", "slot"]]; [-3, -2, -1, 0, 1, 2, 3].forEach(k => o.push(k, ["literal", kind(k)])); o.push(["literal", [0, 0]]); return o; };
-  m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 11.5, filter: ["==", ["geometry-type"], "Point"],
+  m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 12, filter: ["==", ["geometry-type"], "Point"],
     layout: {"icon-image": ["match", ["get", "kind"], "forbidden", "rb-red", "rb-orange"], "icon-size": 0.6,
-             "icon-allow-overlap": true, "icon-ignore-placement": true,
+             "icon-allow-overlap": false, "icon-padding": 0, "icon-ignore-placement": false,
              "icon-offset": slots(k => [k * 21.7, 0]),
              "text-field": ["step", ["zoom"], "", 13, ["get", "label"]], "text-font": ["Noto Sans Bold"], "text-size": 10,
-             "text-allow-overlap": true, "text-ignore-placement": true, "text-offset": slots(k => [k * 1.3, 0])},
+             "text-allow-overlap": true, "text-ignore-placement": true, "text-optional": true, "text-offset": slots(k => [k * 1.3, 0])},
     paint: {"text-color": "#fff"}}, before);
 }
 function ensureBadgeImages() {

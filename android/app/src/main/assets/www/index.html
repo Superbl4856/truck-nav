@@ -39,6 +39,7 @@
   </div>
 </div>
 
+<div id="pickHint" hidden>Долгое нажатие на карте там, где участок заканчивается. Нажмите здесь, чтобы отменить.</div>
 <div id="signMenu" class="sheet" hidden>
   <div class="h2" id="smTitle">Отметка на карте</div>
   <div id="smPos" class="hint"></div>
@@ -52,6 +53,10 @@
     </div>
     <label id="smValWrap">Число на знаке <span id="smUnit"></span>
       <input id="smVal" type="text" inputmode="decimal" placeholder="например, 3.9" autocomplete="off"></label>
+  </div>
+  <div id="smSeg">
+    <div id="smSegInfo" class="hint"></div>
+    <div class="row"><button id="smEnd">Указать конец участка</button><button id="smEndClear" hidden>Убрать конец</button></div>
   </div>
   <label>Заметка (не обязательно)
     <input id="smNote" type="text" maxlength="100" autocomplete="off"></label>

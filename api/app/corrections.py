@@ -19,6 +19,7 @@ SIGNS = ("height", "weight", "width", "length", "axle", "other")
 SIGN_RU = {"height": "высота", "weight": "масса", "width": "ширина",
            "length": "длина", "axle": "нагрузка на ось", "other": "знак"}
 SIGN_UNIT = {"height": "м", "weight": "т", "width": "м", "length": "м", "axle": "т", "other": ""}
+MAX_EXCLUDE = 45  # у Valhalla по умолчанию не больше 50 исключаемых точек
 _VEHICLE_ATTR = {"height": "height_m", "weight": "weight_t", "width": "width_m",
                  "length": "length_m", "axle": "axle_load_t"}
 
@@ -59,10 +60,19 @@ def clean(item: dict) -> Optional[dict]:
         value = float(value) if value not in (None, "") else None
         if value is not None and not (0 < value <= 100):
             value = None
-        return {"id": cid, "lat": round(lat, 6), "lon": round(lon, 6), "kind": kind,
-                "sign": sign, "value": value, "note": str(item.get("note") or "")[:100],
-                "updated": int(item.get("updated") or time.time() * 1000),
-                "deleted": bool(item.get("deleted"))}
+        out = {"id": cid, "lat": round(lat, 6), "lon": round(lon, 6), "kind": kind,
+               "sign": sign, "value": value, "note": str(item.get("note") or "")[:100],
+               "updated": int(item.get("updated") or time.time() * 1000),
+               "deleted": bool(item.get("deleted"))}
+        if item.get("lat2") is not None and item.get("lon2") is not None:  # участок дороги из двух точек
+            lat2, lon2 = float(item["lat2"]), float(item["lon2"])
+            if -90 <= lat2 <= 90 and -180 <= lon2 <= 180:
+                out["lat2"], out["lon2"] = round(lat2, 6), round(lon2, 6)
+                for key, cap in (("path", 400), ("mids", 60)):
+                    pts = item.get(key)
+                    if isinstance(pts, list):
+                        out[key] = [[round(float(p[0]), 6), round(float(p[1]), 6)] for p in pts[:cap]]
+        return out
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -73,7 +83,9 @@ def merge(path: str, incoming: list[dict]) -> list[dict]:
         have = {c["id"]: c for c in load(path)}
         for raw in incoming:
             c = clean(raw)
-            if c and (c["id"] not in have or c["updated"] > have[c["id"]]["updated"]):
+            if c and (c["id"] not in have or c["updated"] > have[c["id"]]["updated"]
+                      or (c["updated"] == have[c["id"]]["updated"] and "path" in c
+                          and "path" not in have[c["id"]])):
                 have[c["id"]] = c
         items = sorted(have.values(), key=lambda c: c["updated"])
         _save(path, items)
@@ -106,8 +118,11 @@ def denies(items: list[dict], v) -> list[tuple[float, float]]:
         attr, val = _VEHICLE_ATTR.get(c["sign"]), c.get("value")
         if attr and val is not None and not getattr(v, attr) > val:
             continue
-        out.append((c["lat"], c["lon"]))
-    return out
+        if c.get("lat2") is not None:  # участок: исключаем все рёбра дороги между точками
+            out += [tuple(m) for m in (c.get("mids") or [(c["lat"], c["lon"]), (c["lat2"], c["lon2"])])]
+        else:
+            out.append((c["lat"], c["lon"]))
+    return out[:MAX_EXCLUDE]
 
 
 def allows(items: list[dict]) -> list[tuple[float, float]]:
@@ -133,6 +148,30 @@ def near_any(coords, points, radius_m: float = 40) -> bool:
 
 def nearest_vertex(coords, point) -> float:
     return min((_dist_m(tuple(c), point) for c in coords), default=float("inf"))
+
+
+async def fill_paths(items: list[dict], valhalla) -> None:
+    """Для отметок-участков считаем дорогу между точками: path (рисуем) и mids (исключаем из маршрутов)."""
+    from .gpx import decode_polyline6
+    for c in items:
+        if c.get("lat2") is None or c.get("deleted") or c.get("path"):
+            continue
+        a, b = (c["lat"], c["lon"]), (c["lat2"], c["lon2"])
+        try:
+            trip = await valhalla.route([{"lat": a[0], "lon": a[1]}, {"lat": b[0], "lon": b[1]}], {}, "ru",
+                                        costing="auto")
+            shape = trip["legs"][0]["shape"]
+            edges = await valhalla.trace_edges(shape, {}, costing="auto")
+            c["path"] = [list(p) for p in decode_polyline6(shape)][:400]
+            mids = []
+            for e in edges:
+                co = e.get("coords") or []
+                if co:
+                    mids.append(list(co[len(co) // 2]))
+            c["mids"] = mids[:60] or [list(a), list(b)]
+        except Exception:  # не мешаем синхронизации
+            c["path"] = [list(a), list(b)]
+            c["mids"] = [list(a), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], list(b)]
 
 
 def describe(c: dict) -> str:

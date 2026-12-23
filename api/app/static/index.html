@@ -198,6 +198,10 @@ async function loadCorrections() {
     b.onclick = async () => { await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); loadCorrections(); };
     box.appendChild(b);
     m.bindPopup(box); m.addTo(corrLayer);
+    if (c.lat2 != null) {
+      L.polyline(c.path || [[c.lat, c.lon], [c.lat2, c.lon2]], {color: "#e5484d", weight: 6, opacity: .9}).bindPopup(box.cloneNode(true)).addTo(corrLayer);
+      L.circleMarker([c.lat2, c.lon2], {radius: 9, color: "#fff", weight: 2, fillColor: "#e5484d", fillOpacity: 1}).bindPopup(txt).addTo(corrLayer);
+    }
   });
 }
 loadCorrections();

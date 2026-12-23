@@ -163,3 +163,17 @@ def test_map_restrictions_endpoint(monkeypatch, tmp_path):
         d = c.get("/map/restrictions?weight_t=40").json()
         assert len(d["features"]) == 3
         assert c.get("/map/restrictions?bbox=1,2,3").status_code == 400
+
+
+def test_segment_correction_path_and_exclude(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path, [], {}) as c:
+        f = FakeV(); c.app.state.valhalla = f
+        seg = {"id": "s1", "lat": 52.0, "lon": 17.0, "lat2": 52.3, "lon2": 17.3, "kind": "deny",
+               "sign": "other", "updated": 5}
+        d = c.post("/corrections/sync", json={"items": [seg]}).json()
+        got = next(x for x in d if x["id"] == "s1")
+        assert len(got["path"]) == 4 and len(got["mids"]) == 2  # дорога между точками посчитана
+        assert c.get("/corrections").json()[0]["path"]
+        f.excl.clear()
+        c.post("/route", json=BODY)
+        assert f.excl[0][1] == [tuple(m) for m in got["mids"]]  # исключены рёбра всего участка
