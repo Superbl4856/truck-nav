@@ -160,7 +160,24 @@ const bases = {"Схема": baseOSM, "Спутник": baseSat, "Гибрид":
 let baseName = "Схема";
 try { const b = localStorage.getItem("trucknav_layer"); if (bases[b]) baseName = b; } catch (e) {}
 bases[baseName].addTo(map);
-L.control.layers(bases, null, {position: "topright", collapsed: false}).addTo(map);
+const restrLayer = L.layerGroup();
+L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: false}).addTo(map);
+async function loadRestr() {
+  if (!map.hasLayer(restrLayer)) return;
+  restrLayer.clearLayers();
+  if (map.getZoom() < 10) return;
+  const b = map.getBounds();
+  const q = ["weight_t", "height_m", "width_m", "length_m", "axle_load_t"].map(k => k + "=" + encodeURIComponent($(k).value)).join("&")
+    + "&bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
+  let g; try { const r = await fetch("/map/restrictions?" + q); if (!r.ok) return; g = await r.json(); } catch (e) { return; }
+  L.geoJSON(g, {
+    style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9}),
+    pointToLayer: (f, ll) => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [34, 22],
+      html: '<div style="background:' + (f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24") +
+        ';color:#fff;border:2px solid #fff;border-radius:11px;font:700 11px sans-serif;text-align:center;line-height:18px;box-shadow:0 1px 4px #0006">' + f.properties.label + "</div>"})})
+  }).addTo(restrLayer);
+}
+map.on("overlayadd", loadRestr); map.on("moveend", loadRestr);
 map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.name); } catch (err) {} });
 
 // ---- отметки знаков с телефона ----

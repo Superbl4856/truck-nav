@@ -141,7 +141,9 @@ final class LocalServer implements Runnable {
                 respond(out, 400, "text/plain", null, "bad path".getBytes("UTF-8"));
                 return;
             }
-            if (path.startsWith("/tiles/")) {
+            if (path.startsWith("/files/")) {
+                serveFile(out, path.substring("/files/".length()));
+            } else if (path.startsWith("/tiles/")) {
                 serveTile(out, path);
             } else {
                 serveAsset(out, path);
@@ -154,6 +156,24 @@ final class LocalServer implements Runnable {
             } catch (IOException ignored) {
             }
         }
+    }
+
+    private void serveFile(OutputStream out, String name) throws IOException {
+        File f = new File(ctx.getFilesDir(), name);
+        if (!"restrictions.json".equals(name) || !f.isFile()) {
+            respond(out, 404, "text/plain", null, new byte[0]);
+            return;
+        }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream((int) f.length());
+        InputStream in = new java.io.FileInputStream(f);
+        try {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        } finally {
+            in.close();
+        }
+        respond(out, 200, "application/json", null, bos.toByteArray());
     }
 
     private void serveTile(OutputStream out, String path) throws IOException {

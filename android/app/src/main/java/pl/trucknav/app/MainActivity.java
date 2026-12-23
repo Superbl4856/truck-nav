@@ -658,6 +658,67 @@ public class MainActivity extends Activity {
             }, "download-map").start();
         }
 
+        /** Скачать небольшой файл данных (запретные дороги) в память приложения. Итог: onFetch(cb, ok, текст). */
+        @JavascriptInterface
+        public void downloadFile(final String url, final String name, final int cb) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    HttpURLConnection c = null;
+                    try {
+                        if (!"restrictions.json".equals(name)) throw new IOException("bad name");
+                        c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setConnectTimeout(10000);
+                        c.setReadTimeout(120000);
+                        int code = c.getResponseCode();
+                        if (code != 200) {
+                            throw new IOException("ноутбук ответил " + code
+                                    + (code == 404 ? " (на ноутбуке нет геометрии: docker compose run --rm extract)" : ""));
+                        }
+                        File tmp = new File(getFilesDir(), name + ".tmp");
+                        InputStream in = c.getInputStream();
+                        long total = 0;
+                        try {
+                            FileOutputStream fo = new FileOutputStream(tmp);
+                            try {
+                                byte[] buf = new byte[65536];
+                                int n;
+                                while ((n = in.read(buf)) > 0) {
+                                    fo.write(buf, 0, n);
+                                    total += n;
+                                }
+                            } finally {
+                                fo.close();
+                            }
+                        } finally {
+                            in.close();
+                        }
+                        File dst = new File(getFilesDir(), name);
+                        if (dst.exists()) dst.delete();
+                        if (!tmp.renameTo(dst)) throw new IOException("не удалось сохранить файл");
+                        native_("onFetch(" + cb + ",true," + q(String.valueOf(total)) + ")");
+                    } catch (Exception e) {
+                        native_("onFetch(" + cb + ",false," + q(String.valueOf(e.getMessage())) + ")");
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                }
+            }, "download-file").start();
+        }
+
+        /** Размер сохранённого файла данных в байтах или пустая строка. */
+        @JavascriptInterface
+        public String fileSize(String name) {
+            if (!"restrictions.json".equals(name)) return "";
+            File f = new File(getFilesDir(), name);
+            return f.exists() ? String.valueOf(f.length()) : "";
+        }
+
+        @JavascriptInterface
+        public void deleteFile(String name) {
+            if ("restrictions.json".equals(name)) new File(getFilesDir(), name).delete();
+        }
+
         @JavascriptInterface
         public void cancelMap() {
             cancelMap = true;

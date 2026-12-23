@@ -11,7 +11,7 @@ function rasterStyle(layer) {
     sources.ref2 = r("Reference/World_Boundaries_and_Places", 17);
     layers.push({id: "ref1", type: "raster", source: "ref1"}, {id: "ref2", type: "raster", source: "ref2"});
   }
-  return {version: 8, sources, layers};
+  return {version: 8, glyphs: location.origin + "/fonts/{fontstack}/{range}.pbf", sources, layers};
 }
 function makeStyle(hasTiles, night, layer) {
   if (layer === "sat" || layer === "hybrid") return rasterStyle(layer);

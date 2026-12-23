@@ -93,6 +93,7 @@ const native = {
       .then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
       .then(t => cb(true, t), e => cb(false, e.message));
   },
+  downloadFile(url, name, cb) { const id = S.cbId++; S.cbs[id] = cb; A.downloadFile(url, name, id); },
   importUrl(url, cb) {
     if (A) { const id = S.cbId++; S.cbs[id] = cb; A.importFromUrl(url, id); return; }
     fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
@@ -183,7 +184,9 @@ function initMap() {
   try {
     S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: [19.4, 52.1], zoom: 5.4,
       attributionControl: false, fadeDuration: 0, maxPitch: 60});
+    S.map.on("style.load", addRestrLayers);
     S.map.on("style.load", addRouteLayers);
+    S.map.on("styledata", () => { if (S.restr && S.map.isStyleLoaded() && !S.map.getSource("rdb")) addRestrLayers(); });
     S.map.on("styledata", () => { if (S.geo && S.map.isStyleLoaded() && !S.map.getSource("route")) addRouteLayers(); });
     S.map.on("dragstart", () => { if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
     S.map.on("error", e => console.log("map error", e && e.error && e.error.message));
@@ -746,8 +749,68 @@ function setupLongPress() {
   renderCorrMarkers();
 }
 
+// ---------- запретные для вашего грузовика дороги (всегда на карте) ----------
+S.restr = null;
+function restrFileSize() { try { return A ? A.fileSize("restrictions.json") : ""; } catch (e) { return ""; } }
+function addRestrLayers() {
+  const m = S.map; if (!m || !S.restr) return;
+  if (m.getSource("rdb")) { m.getSource("rdb").setData(S.restr); return; }
+  m.addSource("rdb", {type: "geojson", data: S.restr});
+  const col = ["match", ["get", "kind"], "forbidden", "#e5484d", "#f08a24"];
+  const before = m.getLayer("route-casing") ? "route-casing" : undefined;
+  m.addLayer({id: "rdb-line", type: "line", source: "rdb", minzoom: 8, filter: ["==", ["geometry-type"], "LineString"],
+    layout: {"line-cap": "round", "line-join": "round"},
+    paint: {"line-color": col, "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 12, 4, 17, 9]}}, before);
+  m.addLayer({id: "rdb-pt", type: "circle", source: "rdb", minzoom: 11.5, filter: ["==", ["geometry-type"], "Point"],
+    paint: {"circle-color": col, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, 9, 15, 16]}}, before);
+  m.addLayer({id: "rdb-txt", type: "symbol", source: "rdb", minzoom: 13, filter: ["==", ["geometry-type"], "Point"],
+    layout: {"text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true,
+             "text-ignore-placement": true}, paint: {"text-color": "#fff"}}, before);
+}
+function loadRestrFromDevice() {
+  if (!restrFileSize()) return;
+  fetch("/files/restrictions.json").then(r => r.ok ? r.json() : Promise.reject()).then(g => {
+    S.restr = g; if (S.map) { if (S.map.isStyleLoaded()) addRestrLayers(); else S.map.once("idle", addRestrLayers); }
+    renderRestrState();
+  }).catch(() => { S.restr = null; renderRestrState(); });
+}
+function renderRestrState() {
+  const sz = restrFileSize();
+  $("restrState").textContent = (sz || !A) && S.restr
+    ? `Запретные участки загружены (${(sz / 1e6).toFixed(1)} МБ, объектов: ${S.restr.features.length}).`
+    : "Запретные участки не загружены.";
+  $("btnRestrDel").hidden = !sz;
+}
+function vehicleQuery() {  // габариты берём из последнего сохранённого маршрута
+  for (const m of store.list()) {
+    try {
+      const v = JSON.parse(store.read(m.id)).vehicle;
+      if (v) return ["weight_t", "height_m", "width_m", "length_m", "axle_load_t"]
+        .filter(k => v[k] != null).map(k => k + "=" + encodeURIComponent(v[k])).join("&");
+    } catch (e) { /* дальше */ }
+  }
+  return "";
+}
+$("btnRestr").onclick = () => {
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  ls("ip", $("ip").value.trim());
+  $("restrState").textContent = "Загрузка запретных участков…";
+  if (!A) { fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))
+      .then(g => { S.restr = g; addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
+  native.downloadFile(base + "/map/restrictions?" + vehicleQuery(), "restrictions.json", (ok, text) => {
+    if (!ok) { renderRestrState(); showHomeMsg("Не удалось загрузить запретные участки: " + text, true); return; }
+    loadRestrFromDevice();
+  });
+};
+$("btnRestrDel").onclick = () => { if (A) A.deleteFile("restrictions.json"); S.restr = null;
+  if (S.map) { ["rdb-txt", "rdb-pt", "rdb-line"].forEach(id => S.map.getLayer(id) && S.map.removeLayer(id)); if (S.map.getSource("rdb")) S.map.removeSource("rdb"); }
+  renderRestrState(); };
+
 initMap();
 setupLongPress();
+renderRestrState();
+setTimeout(loadRestrFromDevice, 300);
 renderCorrHome();
 refreshRoutes(); renderChips(); setMuted(S.muted); show("home");
 if (A) setTimeout(renderChips, 1500);  // голос успевает инициализироваться
