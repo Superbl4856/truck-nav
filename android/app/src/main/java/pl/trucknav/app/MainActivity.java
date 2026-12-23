@@ -560,6 +560,22 @@ public class MainActivity extends Activity {
             }, "fetch").start();
         }
 
+        /** POST небольшого JSON (синхронизация отметок). Ответ: __native.onFetch(id, ok, text). */
+        @JavascriptInterface
+        public void postText(final String url, final String body, final int cb) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        String text = httpPost(url, body);
+                        native_("onFetch(" + cb + ",true," + q(text) + ")");
+                    } catch (Exception e) {
+                        native_("onFetch(" + cb + ",false," + q(String.valueOf(e.getMessage())) + ")");
+                    }
+                }
+            }, "post").start();
+        }
+
         /** Скачать файл маршрута с ноутбука и сохранить. Ответ: __native.onFetch(id, ok, meta). */
         @JavascriptInterface
         public void importFromUrl(final String url, final int cb) {
@@ -726,6 +742,35 @@ public class MainActivity extends Activity {
         ex.shutdown();
         ex.awaitTermination(15, TimeUnit.SECONDS);
         return result;
+    }
+
+    private static String httpPost(String url, String body) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            byte[] data = body.getBytes("UTF-8");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(30000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setFixedLengthStreamingMode(data.length);
+            OutputStream out = c.getOutputStream();
+            try {
+                out.write(data);
+            } finally {
+                out.close();
+            }
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("сервер ответил " + code);
+            InputStream in = c.getInputStream();
+            try {
+                return readAll(in);
+            } finally {
+                in.close();
+            }
+        } finally {
+            c.disconnect();
+        }
     }
 
     private static String httpGet(String url) throws IOException {

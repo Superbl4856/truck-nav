@@ -26,6 +26,7 @@
     <button id="btnMute" class="round" aria-label="Голос">🔊</button>
     <button id="btnNorth" class="round" aria-label="Север сверху">⬆</button>
     <button id="btnLayers" class="round" aria-label="Слои карты">🗺</button>
+    <button id="btnSign" class="round" aria-label="Знак здесь">⚑</button>
     <button id="btnNight" class="round" aria-label="Ночной режим">☾</button>
     <button id="btnRecenter" class="round" hidden aria-label="К моей позиции">◎</button>
   </div>
@@ -35,6 +36,30 @@
   <div id="bottom" class="card">
     <div class="stat"><div id="spd">0</div><small>км/ч</small></div>
     <div class="stat grow"><div id="rem">—</div><small id="remSub">осталось</small></div>
+  </div>
+</div>
+
+<div id="signMenu" class="sheet" hidden>
+  <div class="h2" id="smTitle">Отметка на карте</div>
+  <div id="smPos" class="hint"></div>
+  <div class="row" id="smKind">
+    <button data-k="deny">Нельзя проехать</button><button data-k="allow">Можно проехать</button>
+  </div>
+  <div id="smSignWrap">
+    <div class="row" id="smSigns">
+      <button data-s="height">Высота</button><button data-s="weight">Вес</button><button data-s="width">Ширина</button>
+      <button data-s="length">Длина</button><button data-s="axle">Ось</button><button data-s="other">Другое</button>
+    </div>
+    <label id="smValWrap">Число на знаке <span id="smUnit"></span>
+      <input id="smVal" type="text" inputmode="decimal" placeholder="например, 3.9" autocomplete="off"></label>
+  </div>
+  <label>Заметка (не обязательно)
+    <input id="smNote" type="text" maxlength="100" autocomplete="off"></label>
+  <div id="smErr" class="err" hidden></div>
+  <div class="row">
+    <button id="smSave" class="primary">Сохранить</button>
+    <button id="smDel" class="danger" hidden>Удалить</button>
+    <button id="smCancel">Отмена</button>
   </div>
 </div>
 
@@ -79,6 +104,13 @@
         <button id="btnFile">Из файла</button>
       </div>
       <div id="laptopList"></div>
+    </div>
+
+    <h2>Мои отметки знаков</h2>
+    <div class="card">
+      <div id="corrList"></div>
+      <div class="row"><button id="btnCorrSync" class="primary">Синхронизировать с ноутбуком</button></div>
+      <small class="hint">Отметка ставится долгим нажатием на карту или кнопкой ⚑ во время езды. После синхронизации ноутбук строит маршруты с учётом ваших отметок. Уже готовые маршруты надо построить заново.</small>
     </div>
 
     <h2>Оффлайн-карта Польши</h2>

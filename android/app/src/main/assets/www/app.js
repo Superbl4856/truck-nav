@@ -87,6 +87,12 @@ const native = {
     fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
       .then(t => cb(true, t), e => cb(false, e.message));
   },
+  postText(url, body, cb) {
+    if (A) { const id = S.cbId++; S.cbs[id] = cb; A.postText(url, body, id); return; }
+    fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body})
+      .then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
+      .then(t => cb(true, t), e => cb(false, e.message));
+  },
   importUrl(url, cb) {
     if (A) { const id = S.cbId++; S.cbs[id] = cb; A.importFromUrl(url, id); return; }
     fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
@@ -275,6 +281,7 @@ function showLayers() {
   $("layerMenu").hidden = false;
 }
 window.__back = function () {
+  if (!$("signMenu").hidden) { $("signMenu").hidden = true; return true; }
   if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
   if (S.nav) { $("confirm").hidden = false; return true; }
@@ -636,6 +643,111 @@ window.__native = {
 };
 
 // ---------- старт ----------
+// ---------- мои отметки знаков ----------
+const SIGN_RU = {height: "высота", weight: "вес", width: "ширина", length: "длина", axle: "ось", other: "знак"};
+const SIGN_UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т", other: ""};
+const corr = {
+  list() { try { return JSON.parse(ls("corr") || "[]"); } catch (e) { return []; } },
+  save(a) { ls("corr", JSON.stringify(a)); },
+  active() { return this.list().filter(c => !c.deleted); },
+  upsert(c) { this.save(this.list().filter(x => x.id !== c.id).concat([c])); },
+  text(c) {
+    if (c.kind === "allow") return "Можно проехать" + (c.note ? " · " + c.note : "");
+    return "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") + (c.note ? " · " + c.note : "");
+  }
+};
+S.cmarkers = []; S.cdraft = null;
+function renderCorrMarkers() {
+  S.cmarkers.forEach(m => m.remove()); S.cmarkers = [];
+  if (!S.map) return;
+  corr.active().forEach(c => {
+    const d = document.createElement("div");
+    d.className = "cpin " + c.kind;
+    d.textContent = c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
+    d.addEventListener("click", ev => { ev.stopPropagation(); openSignMenu(c.lat, c.lon, c); });
+    S.cmarkers.push(new maplibregl.Marker({element: d}).setLngLat([c.lon, c.lat]).addTo(S.map));
+  });
+}
+function renderCorrHome() {
+  const a = corr.active();
+  $("corrList").innerHTML = a.length ? a.map(c => `<div class="citem"><div class="b">${esc(corr.text(c))}<div class="hint">${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}</div></div>
+      <button data-cdel="${esc(c.id)}">✕</button></div>`).join("") : '<div class="hint">Отметок пока нет.</div>';
+}
+function signRender() {
+  const d = S.cdraft; if (!d) return;
+  document.querySelectorAll("#smKind [data-k]").forEach(b => b.classList.toggle("on", b.dataset.k === d.kind));
+  document.querySelectorAll("#smSigns [data-s]").forEach(b => b.classList.toggle("on", b.dataset.s === d.sign));
+  $("smSignWrap").hidden = d.kind !== "deny";
+  $("smValWrap").hidden = d.sign === "other";
+  $("smUnit").textContent = SIGN_UNIT[d.sign] ? "(" + SIGN_UNIT[d.sign] + ")" : "";
+}
+function openSignMenu(lat, lon, existing) {
+  S.cdraft = existing ? Object.assign({}, existing)
+    : {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lat, lon, kind: "deny", sign: "height", value: null, note: ""};
+  $("smPos").textContent = (existing ? "Отметка · " : "Новая отметка · ") + lat.toFixed(5) + ", " + lon.toFixed(5);
+  $("smVal").value = S.cdraft.value != null ? String(S.cdraft.value) : "";
+  $("smNote").value = S.cdraft.note || "";
+  $("smDel").hidden = !existing; $("smErr").hidden = true;
+  signRender(); $("signMenu").hidden = false;
+}
+document.querySelectorAll("#smKind [data-k]").forEach(b => b.onclick = () => { S.cdraft.kind = b.dataset.k; signRender(); });
+document.querySelectorAll("#smSigns [data-s]").forEach(b => b.onclick = () => { S.cdraft.sign = b.dataset.s; signRender(); });
+$("smCancel").onclick = () => { $("signMenu").hidden = true; };
+$("smSave").onclick = () => {
+  const d = S.cdraft; if (!d) return;
+  let v = null;
+  if (d.kind === "deny" && d.sign !== "other") {
+    v = parseFloat($("smVal").value.replace(",", "."));
+    if (!(v > 0 && v <= 100)) { $("smErr").textContent = "Введите число со знака, например 3.9."; $("smErr").hidden = false; return; }
+  }
+  d.value = d.kind === "deny" ? v : null;
+  if (d.kind === "allow") d.sign = "other";
+  d.note = $("smNote").value.trim().slice(0, 100);
+  d.updated = Date.now(); d.deleted = false;
+  corr.upsert(d); $("signMenu").hidden = true;
+  renderCorrMarkers(); renderCorrHome();
+};
+$("smDel").onclick = () => {
+  const d = S.cdraft; if (!d) return;
+  d.deleted = true; d.updated = Date.now(); corr.upsert(d); $("signMenu").hidden = true;
+  renderCorrMarkers(); renderCorrHome();
+};
+$("corrList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-cdel]"); if (!b) return;
+  const c = corr.list().find(x => x.id === b.dataset.cdel); if (!c) return;
+  c.deleted = true; c.updated = Date.now(); corr.upsert(c); renderCorrMarkers(); renderCorrHome();
+});
+$("btnSign").onclick = () => {
+  const p = S.lastPos || (S.map ? {lat: S.map.getCenter().lat, lon: S.map.getCenter().lng} : null);
+  if (p) openSignMenu(p.lat, p.lon);
+};
+$("btnCorrSync").onclick = () => {
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  ls("ip", $("ip").value.trim());
+  native.postText(base + "/corrections/sync", JSON.stringify({items: corr.list()}), (ok, text) => {
+    if (!ok) { showHomeMsg("Не удалось синхронизировать: " + text, true); return; }
+    let remote = []; try { remote = JSON.parse(text); } catch (e) { showHomeMsg("Ноутбук ответил непонятно.", true); return; }
+    const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)) m[c.id] = c; });
+    corr.save(Object.values(m)); renderCorrMarkers(); renderCorrHome();
+    showHomeMsg("Синхронизировано. Отметок: " + corr.active().length + ". Постройте маршруты на ноутбуке заново, чтобы они учли отметки.");
+  });
+};
+function setupLongPress() {
+  if (!S.map) return;
+  let lp = null;
+  const cancel = () => { if (lp) { clearTimeout(lp); lp = null; } };
+  S.map.on("touchstart", e => {
+    cancel();
+    if (e.originalEvent && e.originalEvent.touches && e.originalEvent.touches.length > 1) return;
+    lp = setTimeout(() => { lp = null; openSignMenu(e.lngLat.lat, e.lngLat.lng); }, 650);
+  });
+  ["touchend", "touchcancel", "dragstart"].forEach(ev => S.map.on(ev, cancel));
+  S.map.on("contextmenu", e => openSignMenu(e.lngLat.lat, e.lngLat.lng));
+  renderCorrMarkers();
+}
+
 initMap();
+setupLongPress();
+renderCorrHome();
 refreshRoutes(); renderChips(); setMuted(S.muted); show("home");
 if (A) setTimeout(renderChips, 1500);  // голос успевает инициализироваться

@@ -163,6 +163,28 @@ bases[baseName].addTo(map);
 L.control.layers(bases, null, {position: "topright", collapsed: false}).addTo(map);
 map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.name); } catch (err) {} });
 
+// ---- отметки знаков с телефона ----
+const corrLayer = L.layerGroup().addTo(map);
+const SIGN_RU = {height: "высота", weight: "масса", width: "ширина", length: "длина", axle: "нагрузка на ось", other: "знак"};
+const SIGN_UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т", other: ""};
+async function loadCorrections() {
+  corrLayer.clearLayers();
+  let items = [];
+  try { items = await (await fetch("/corrections")).json(); } catch (e) { return; }
+  items.forEach(c => {
+    const deny = c.kind === "deny";
+    const txt = deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
+    const m = L.circleMarker([c.lat, c.lon], {radius: 9, color: "#fff", weight: 2, fillColor: deny ? "#e5484d" : "#1f9d55", fillOpacity: 1});
+    const box = document.createElement("div");
+    box.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
+    const b = document.createElement("button"); b.textContent = "Удалить отметку";
+    b.onclick = async () => { await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); loadCorrections(); };
+    box.appendChild(b);
+    m.bindPopup(box); m.addTo(corrLayer);
+  });
+}
+loadCorrections();
+
 let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLayers = [];
 
 function icon(i, n) {
