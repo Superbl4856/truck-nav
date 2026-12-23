@@ -39,6 +39,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -569,6 +576,22 @@ public class MainActivity extends Activity {
             }, "import-url").start();
         }
 
+        /** Ищет ноутбук со своим сервером (порт 8080) в локальных сетях телефона.
+         *  Ответ: __native.onFetch(id, true, JSON-массив адресов вида "192.168.43.20:8080"). */
+        @JavascriptInterface
+        public void findLaptop(final int cb) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        native_("onFetch(" + cb + ",true," + q(scanLan().toString()) + ")");
+                    } catch (Exception e) {
+                        native_("onFetch(" + cb + ",false," + q(String.valueOf(e.getMessage())) + ")");
+                    }
+                }
+            }, "find-laptop").start();
+        }
+
         // --- карта ---
 
         @JavascriptInterface
@@ -630,6 +653,65 @@ public class MainActivity extends Activity {
             LocalServer.mapFile(MainActivity.this).delete();
             native_("onMapDone(true,\"\")");
         }
+    }
+
+    /** Перебирает адреса /24 в сетях телефона (Wi-Fi, раздача, USB-модем) и ищет наш сервер. */
+    private static JSONArray scanLan() throws Exception {
+        final List<String> targets = new ArrayList<String>();
+        final List<String> own = new ArrayList<String>();
+        Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
+        while (ifs != null && ifs.hasMoreElements()) {
+            NetworkInterface ni = ifs.nextElement();
+            String name = ni.getName().toLowerCase(Locale.ROOT);
+            if (!ni.isUp() || ni.isLoopback()) continue;
+            if (!(name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan")
+                    || name.startsWith("softap") || name.startsWith("eth") || name.startsWith("rndis")
+                    || name.startsWith("usb") || name.startsWith("p2p"))) continue;
+            Enumeration<InetAddress> addrs = ni.getInetAddresses();
+            while (addrs.hasMoreElements()) {
+                InetAddress a = addrs.nextElement();
+                if (!(a instanceof Inet4Address) || !a.isSiteLocalAddress()) continue;
+                String ip = a.getHostAddress();
+                own.add(ip);
+                String base = ip.substring(0, ip.lastIndexOf('.') + 1);
+                for (int i = 1; i <= 254; i++) {
+                    String t = base + i;
+                    if (!t.equals(ip) && !targets.contains(t)) targets.add(t);
+                }
+            }
+        }
+        final JSONArray found = new JSONArray();
+        if (targets.isEmpty()) return found;
+        ExecutorService ex = Executors.newFixedThreadPool(48);
+        for (final String ip : targets) {
+            ex.execute(new Runnable() {
+                @Override
+                public void run() {
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL("http://" + ip + ":8080/health").openConnection();
+                        c.setConnectTimeout(700);
+                        c.setReadTimeout(1500);
+                        if (c.getResponseCode() == 200) {
+                            InputStream in = c.getInputStream();
+                            String body = readAll(in);
+                            in.close();
+                            if (body.contains("toll_ways_loaded")) {
+                                synchronized (found) {
+                                    found.put(ip + ":8080");
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                }
+            });
+        }
+        ex.shutdown();
+        ex.awaitTermination(15, TimeUnit.SECONDS);
+        return found;
     }
 
     private static String httpGet(String url) throws IOException {

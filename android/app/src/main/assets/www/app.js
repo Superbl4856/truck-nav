@@ -508,6 +508,32 @@ function laptopBase() {
   return v;
 }
 $("ip").value = ls("ip") || "";
+$("btnFind").onclick = () => {
+  if (!A) { showHomeMsg("Поиск ноутбука работает только в приложении.", true); return; }
+  showHomeMsg(""); $("btnFind").disabled = true; $("btnFind").textContent = "Ищу…";
+  $("laptopList").innerHTML = '<div class="hint">Проверяю адреса в сети, до 15 секунд…</div>';
+  const id = S.cbId++;
+  S.cbs[id] = (ok, text) => {
+    $("btnFind").disabled = false; $("btnFind").textContent = "Найти ноутбук"; $("laptopList").innerHTML = "";
+    let found = []; try { found = ok ? JSON.parse(text) : []; } catch (e) { /* пусто */ }
+    if (!found.length) {
+      showHomeMsg("Ноутбук не найден. Проверьте: ноутбук и телефон в одной сети (раздача с телефона или Wi-Fi), на ноутбуке запущен сервер, порт 8080 открыт в брандмауэре Windows.", true);
+      return;
+    }
+    if (found.length > 1) {
+      $("laptopList").innerHTML = found.map(a => `<div class="item rt"><div class="b"><div class="n">${esc(a)}</div></div>
+        <button class="primary" data-ip="${esc(a)}">Выбрать</button></div>`).join("");
+      return;
+    }
+    $("ip").value = found[0]; ls("ip", found[0]); showHomeMsg("Ноутбук найден: " + found[0]);
+    $("btnLaptop").click();
+  };
+  A.findLaptop(id);
+};
+$("laptopList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-ip]"); if (!b) return;
+  $("ip").value = b.dataset.ip; ls("ip", b.dataset.ip); $("btnLaptop").click();
+});
 $("btnLaptop").onclick = () => {
   const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука.", true); return; }
   ls("ip", $("ip").value.trim());
