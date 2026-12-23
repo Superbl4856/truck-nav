@@ -190,7 +190,7 @@ function buildGeo(r) {
   r.tolls.forEach(z => { dots.push(z.coords[0], z.coords[z.coords.length - 1]); });
   return {
     route: {type: "Feature", geometry: {type: "LineString", coordinates: ll(r.pts)}},
-    done: emptyLine(), off: emptyLine(),
+    done: emptyLine(), off: emptyLine(), tolldone: {type: "FeatureCollection", features: []},
     toll: {type: "FeatureCollection", features: r.tolls.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     restr: {type: "FeatureCollection", features: r.restr.map(z => ({type: "Feature", properties: {kind: z.kind}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     dots: {type: "FeatureCollection", features: dots.map(p => ({type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [p[1], p[0]]}}))}
@@ -202,13 +202,30 @@ function addRouteLayers() {
   const line = (id, src, paint) => { if (!m.getLayer(id)) m.addLayer({id, type: "line", source: src, layout: {"line-cap": "round", "line-join": "round"}, paint}); };
   line("route-casing", "route", {"line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 16]});
   line("route-line", "route", {"line-color": "#1f9d55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
-  line("route-done", "done", {"line-color": "#9aa8a0", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
   line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
+  line("route-done", "done", {"line-color": "#9aa8a0", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
+  line("route-tolldone", "tolldone", {"line-color": "#7ea6dc", "line-opacity": 0.85, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
   line("route-restr", "restr", {"line-color": ["match", ["get", "kind"], "bad", "#e5484d", "#f5a524"],
     "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 15]});
   line("route-off", "off", {"line-color": "#f5a524", "line-width": 4, "line-dasharray": [2, 2]});
   if (!m.getLayer("route-dots")) m.addLayer({id: "route-dots", type: "circle", source: "dots",
     paint: {"circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#0a84ff", "circle-stroke-width": 3}});
+}
+function tollDoneGeo(r, s) {
+  const feats = [];
+  r.tolls.forEach(z => {
+    if (z.s0 >= s) return;
+    let c = z.coords;
+    if (z.s1 > s) {
+      const keep = [c[0]]; let acc = 0, total = 0;
+      for (let i = 1; i < c.length; i++) total += hav(c[i - 1], c[i]);
+      const target = total * Math.max(0, Math.min(1, (s - z.s0) / Math.max(1, z.s1 - z.s0)));
+      for (let i = 1; i < c.length; i++) { acc += hav(c[i - 1], c[i]); if (acc > target) break; keep.push(c[i]); }
+      c = keep;
+    }
+    if (c.length > 1) feats.push({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: c.map(p => [p[1], p[0]])}});
+  });
+  return {type: "FeatureCollection", features: feats};
 }
 function setGeo(id, data) { const s = S.map && S.map.getSource(id); if (s) s.setData(data); }
 function clearMarkers() { S.markers.forEach(m => m.remove()); S.markers = []; }
@@ -310,7 +327,7 @@ function openRoute(id) {
 function closePreview() {
   show("home");
   clearMarkers(); S.route = null; S.geo = null;
-  if (S.map) ["route", "done", "toll", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
+  if (S.map) ["route", "done", "toll", "tolldone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "tolldone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
 }
 $("pvClose").onclick = closePreview;
 $("pvGo").onclick = () => startNav(false);
@@ -362,7 +379,7 @@ function stopNav() {
   S.nav = null;
   if (A) A.stopSpeak();
   $("confirm").hidden = true;
-  setGeo("done", emptyLine()); setGeo("off", emptyLine());
+  setGeo("done", emptyLine()); setGeo("off", emptyLine()); setGeo("tolldone", {type: "FeatureCollection", features: []});
   if (S.map) S.map.easeTo({bearing: 0, pitch: 0, padding: {top: 0, bottom: 0, left: 0, right: 0}, duration: 400});
   if (S.route) { show("preview"); fitRoute(S.route); } else show("home");
 }
@@ -424,6 +441,7 @@ function navUpdate(f) {
   const done = r.pts.slice(0, n.idx + 1).map(q => [q[1], q[0]]);
   if (onRoute) done.push([p.lon, p.lat]);
   setGeo("done", {type: "Feature", geometry: {type: "LineString", coordinates: done.length > 1 ? done : []}});
+  if (onRoute) setGeo("tolldone", tollDoneGeo(r, n.s));
   setGeo("off", onRoute || n.offN < 3 ? emptyLine() : {type: "Feature", geometry: {type: "LineString", coordinates: [[f.lon, f.lat], [p.lon, p.lat]]}});
 
   voiceAndHud(n, speedKmh, p, f);
