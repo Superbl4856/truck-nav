@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import date
+import json
+from datetime import date, datetime
 
 import httpx
 from pathlib import Path
@@ -78,7 +79,10 @@ def fmt_maneuver(m: dict) -> dict:
     return {"instruction": m.get("instruction"), "type": m.get("type"),
             "length_km": m.get("length"), "time_s": m.get("time"),
             "street_names": m.get("street_names", []),
-            "begin_shape_index": m.get("begin_shape_index")}
+            "begin_shape_index": m.get("begin_shape_index"),
+            "verbal_alert": m.get("verbal_transition_alert_instruction"),
+            "verbal_pre": m.get("verbal_pre_transition_instruction"),
+            "verbal_post": m.get("verbal_post_transition_instruction")}
 
 
 def _join(parts: list[list]) -> tuple[list, list[int]]:
@@ -266,16 +270,39 @@ async def route_gpx(req: RouteRequest, request: Request, maneuvers: bool = False
     return await gpx_response(req, request, name, maneuvers)
 
 
-async def gpx_response(req: RouteRequest, request: Request, name: str, maneuvers: bool,
-                       filename: str = "route.gpx") -> Response:
-    data = await build_route(req, request.app.state)
-    gpx = build_gpx(data, name, with_maneuvers=maneuvers)
+def attachment(content: bytes | str, media_type: str, filename: str) -> Response:
     ascii_name = "".join(c if c.isascii() and (c.isalnum() or c in "-_.") else "_"
                          for c in filename)
     disposition = (f'attachment; filename="{ascii_name}"; '
                    f"filename*=UTF-8''{quote(filename)}")
-    return Response(gpx, media_type="application/gpx+xml",
+    return Response(content, media_type=media_type,
                     headers={"Content-Disposition": disposition})
+
+
+async def gpx_response(req: RouteRequest, request: Request, name: str, maneuvers: bool,
+                       filename: str = "route.gpx") -> Response:
+    data = await build_route(req, request.app.state)
+    return attachment(build_gpx(data, name, with_maneuvers=maneuvers),
+                      "application/gpx+xml", filename)
+
+
+async def app_response(req: RouteRequest, request: Request, name: str,
+                       filename: str = "route.truckroute.json") -> Response:
+    """Файл маршрута для приложения на телефоне: линия, повороты с голосовыми фразами,
+    платные и запретные участки, параметры машины."""
+    data = await build_route(req, request.app.state)
+    doc = {"format": "truck-nav-route", "version": 1, "name": name,
+           "created": datetime.now().isoformat(timespec="seconds"),
+           "vehicle": req.vehicle.model_dump(), **data}
+    return attachment(json.dumps(doc, ensure_ascii=False, separators=(",", ":")),
+                      "application/json", filename)
+
+
+@app.post("/route/app")
+async def route_app(req: RouteRequest, request: Request, name: str = ""):
+    name = name or (f"Маршрут {req.origin.lat:.3f},{req.origin.lon:.3f} → "
+                    f"{req.destination.lat:.3f},{req.destination.lon:.3f}")
+    return await app_response(req, request, name)
 
 
 @app.get("/routes")
@@ -304,6 +331,30 @@ async def routes_gpx(route_id: str, request: Request, maneuvers: bool = False):
         raise HTTPException(404, "Маршрут не найден")
     req = RouteRequest.model_validate(item["request"])
     return await gpx_response(req, request, item["name"], maneuvers, f"{item['name']}.gpx")
+
+
+@app.get("/routes/{route_id}/app")
+async def routes_app(route_id: str, request: Request):
+    item = saved.get_route(get_settings()["saved_routes_path"], route_id)
+    if not item:
+        raise HTTPException(404, "Маршрут не найден")
+    req = RouteRequest.model_validate(item["request"])
+    return await app_response(req, request, item["name"], f"{item['name']}.truckroute.json")
+
+
+@app.get("/map/info")
+async def map_info():
+    p = Path(get_settings()["map_path"])
+    return {"available": p.is_file(), "size_mb": round(p.stat().st_size / 1e6) if p.is_file() else 0}
+
+
+@app.get("/map/poland.mbtiles")
+async def map_file():
+    """Оффлайн-карта для приложения (векторные тайлы), делается командой tiles."""
+    p = Path(get_settings()["map_path"])
+    if not p.is_file():
+        raise HTTPException(404, "Файл карты не создан: docker compose run --rm tiles")
+    return FileResponse(p, media_type="application/octet-stream", filename="poland.mbtiles")
 
 
 @app.get("/", include_in_schema=False)

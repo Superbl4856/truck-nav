@@ -363,7 +363,8 @@ function render(d) {
     <div class="big">${d.distance_km.toLocaleString("ru-RU")} км · ${hm(d.duration_min)}</div>
     <div class="pair"><div><small>e-TOLL</small><div class="big">${t ? zl(t.total) : "—"}</div></div>
     <div><small>Платных км</small><div class="big">${t ? t.toll_distance_km.toLocaleString("ru-RU") : "—"}</div></div></div></div>`;
-  h += `<div class="row" style="margin-top:8px"><button id="gpx">Скачать GPX для OsmAnd</button></div>
+  h += `<div class="row" style="margin-top:8px"><button id="gpx">Скачать GPX для OsmAnd</button>
+        <button id="appfile" class="sec">Файл для приложения</button></div>
         <label class="chk" style="margin-top:6px"><input id="gpxman" type="checkbox">добавить в файл точки поворотов</label>`;
   const warns = (d.warnings || []);
   if (warns.length) h += `<div class="msg warn" style="margin-top:8px">${warns.map(esc).join("<br>")}</div>`;
@@ -392,6 +393,7 @@ function render(d) {
        man.map(m => `<li>${esc(m.instruction)}</li>`).join("") + `</ol></details>`;
   $("result").innerHTML = h;
   $("gpx").onclick = downloadGpx;
+  $("appfile").onclick = downloadAppFile;
   document.querySelectorAll("tr.sec").forEach(tr => tr.onclick = () => {
     const l = tr.dataset.r !== undefined ? restrLayers[+tr.dataset.r] : tollLayers[+tr.dataset.i];
     if (l) map.fitBounds(l.getBounds(), {padding: [60, 60]});
@@ -492,6 +494,17 @@ function saveBlob(blob, fname) {
 }
 loadSaved();
 
+async function downloadAppFile() {
+  if (!lastBody) return;
+  setMsg("Готовлю файл…");
+  try {
+    const name = (markers.length > 1 && markers[0]._label && markers[markers.length - 1]._label)
+      ? markers[0]._label.split(",")[0] + " → " + markers[markers.length - 1]._label.split(",")[0] : "";
+    const r = await fetch("/route/app?name=" + encodeURIComponent(name), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
+    if (!r.ok) { setMsg(await errorText(r), "err"); return; }
+    saveBlob(await r.blob(), "route.truckroute.json"); setMsg("");
+  } catch (e) { setMsg("Ошибка: " + e.message, "err"); }
+}
 async function downloadGpx() {
   if (!lastBody) return;
   const q = $("gpxman").checked ? "?maneuvers=true" : "";

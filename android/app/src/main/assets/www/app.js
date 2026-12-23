@@ -1,0 +1,583 @@
+"use strict";
+// Truck Nav: ведение по готовому маршруту, голосовые подсказки, e-TOLL и запретные участки.
+const $ = id => document.getElementById(id);
+const A = window.Android || null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const rad = Math.PI / 180;
+
+function ls(k, v) {
+  try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
+}
+function decode6(s) {
+  const out = []; let i = 0, lat = 0, lon = 0;
+  while (i < s.length) {
+    for (let axis = 0; axis < 2; axis++) {
+      let shift = 0, result = 0, b;
+      do { b = s.charCodeAt(i++) - 63; result |= (b & 31) << shift; shift += 5; } while (b >= 32);
+      const d = (result & 1) ? ~(result >> 1) : (result >> 1);
+      if (axis === 0) lat += d; else lon += d;
+    }
+    out.push([lat / 1e6, lon / 1e6]);
+  }
+  return out;
+}
+function hav(a, b) {
+  const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+function bearing(a, b) {
+  const y = Math.sin((b[1] - a[1]) * rad) * Math.cos(b[0] * rad);
+  const x = Math.cos(a[0] * rad) * Math.sin(b[0] * rad) - Math.sin(a[0] * rad) * Math.cos(b[0] * rad) * Math.cos((b[1] - a[1]) * rad);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+// ---------- слова и числа ----------
+function plural(n, f) {
+  const a = n % 10, b = n % 100;
+  return (a === 1 && b !== 11) ? f[0] : (a >= 2 && a <= 4 && (b < 12 || b > 14)) ? f[1] : f[2];
+}
+function distWords(m) {
+  if (m >= 1000) {
+    const km = Math.round(m / 500) / 2;
+    return Number.isInteger(km) ? km + " " + plural(km, ["километр", "километра", "километров"])
+      : String(km).replace(".", ",") + " километра";
+  }
+  const r = m >= 300 ? Math.round(m / 100) * 100 : Math.max(50, Math.round(m / 50) * 50);
+  return r + " " + plural(r, ["метр", "метра", "метров"]);
+}
+function fmtDist(m) {
+  if (m < 1000) return (m < 200 ? Math.round(m / 10) * 10 : Math.round(m / 50) * 50) + " м";
+  return (m / 1000).toFixed(1).replace(".", ",") + " км";
+}
+const fmtKm = km => km.toFixed(1).replace(".", ",") + " км";
+const fmtMin = min => { const m = Math.round(min); return m >= 60 ? Math.floor(m / 60) + " ч " + String(m % 60).padStart(2, "0") + " мин" : m + " мин"; };
+const zl = v => v.toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " zł";
+const lc = t => t ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+const clean = t => String(t || "").replace(/\s+/g, " ").replace(/\s+([.,])/g, "$1").trim();
+
+// ---------- состояние ----------
+const S = {
+  map: null, hasTiles: false, night: ls("night") === "1", headUp: true, follow: true, muted: ls("muted") === "1",
+  route: null, geo: null, nav: null, mode: "home", gpsOn: null, markers: [], me: null, lastHeading: 0,
+  lastSaid: "", lastFix: null, cbs: {}, cbId: 1, watchId: null
+};
+
+// ---------- платформа: приложение (мост Android) или обычный браузер ----------
+const native = {
+  speak(t) {
+    if (A) A.speak(t);
+    else if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t); u.lang = "ru-RU"; speechSynthesis.speak(u); }
+  },
+  startGps() {
+    if (A) { A.startGps(); return; }
+    if (!navigator.geolocation) { S.gpsOn = false; renderChips(); return; }
+    if (S.watchId !== null) return;
+    S.watchId = navigator.geolocation.watchPosition(p => {
+      S.gpsOn = true;
+      handleFix({lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, bearing: p.coords.heading, acc: p.coords.accuracy});
+    }, () => { S.gpsOn = false; renderChips(); }, {enableHighAccuracy: true, maximumAge: 1000});
+  },
+  stopGps() {
+    if (A) A.stopGps();
+    else if (S.watchId !== null) { navigator.geolocation.clearWatch(S.watchId); S.watchId = null; }
+  },
+  fetchText(url, cb) {
+    if (A) { const id = S.cbId++; S.cbs[id] = cb; A.fetchText(url, id); return; }
+    fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
+      .then(t => cb(true, t), e => cb(false, e.message));
+  },
+  importUrl(url, cb) {
+    if (A) { const id = S.cbId++; S.cbs[id] = cb; A.importFromUrl(url, id); return; }
+    fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error("сервер ответил " + r.status)))
+      .then(t => cb(true, JSON.stringify(store.addText(t))), e => cb(false, e.message));
+  }
+};
+
+const store = {
+  list() { try { return JSON.parse(A ? A.listRoutes() : (ls("web.routes") || "[]")); } catch (e) { return []; } },
+  read(id) { return A ? A.readRoute(id) : (ls("web.route." + id) || ""); },
+  remove(id) {
+    if (A) { A.deleteRoute(id); return; }
+    ls("web.routes", JSON.stringify(this.list().filter(m => m.id !== id)));
+    try { localStorage.removeItem("web.route." + id); } catch (e) { /* нет */ }
+  },
+  addText(text) {  // только для браузера; в приложении это делает Android
+    const doc = JSON.parse(text);
+    if (doc.format !== "truck-nav-route") throw new Error("Это не файл маршрута Truck Nav");
+    const id = String(Date.now());
+    const meta = {id, name: doc.name || "Маршрут", km: doc.distance_km, min: doc.duration_min,
+      toll: doc.toll ? doc.toll.total : 0, created: doc.created || ""};
+    ls("web.route." + id, text);
+    ls("web.routes", JSON.stringify([meta, ...this.list()]));
+    return meta;
+  }
+};
+
+// ---------- подготовка маршрута ----------
+function project(r, lat, lon, from, count) {
+  const pts = r.pts;
+  if (pts.length < 2) return {d: 1e12, i: 0, s: 0, lat: pts[0][0], lon: pts[0][1]};
+  const lo = Math.max(0, from - 5), hi = Math.min(pts.length - 2, from + count);
+  const kx = Math.cos(lat * rad) * 111320, ky = 110540;
+  let best = {d: 1e12, i: lo, t: 0};
+  for (let i = lo; i <= hi; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const ax = (a[1] - lon) * kx, ay = (a[0] - lat) * ky, bx = (b[1] - lon) * kx, by = (b[0] - lat) * ky;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+    let t = L2 > 0 ? -(ax * dx + ay * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < best.d) best = {d, i, t};
+  }
+  const a = pts[best.i], b = pts[best.i + 1];
+  best.s = r.cum[best.i] + best.t * (r.cum[best.i + 1] - r.cum[best.i]);
+  best.lat = a[0] + (b[0] - a[0]) * best.t; best.lon = a[1] + (b[1] - a[1]) * best.t;
+  best.brg = bearing(a, b);
+  return best;
+}
+function pointAt(r, s) {
+  const cum = r.cum;
+  let lo = 0, hi = cum.length - 2;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid - 1; }
+  const a = r.pts[lo], b = r.pts[lo + 1], L = cum[lo + 1] - cum[lo], t = L > 0 ? Math.min(1, Math.max(0, (s - cum[lo]) / L)) : 0;
+  return {lat: a[0] + (b[0] - a[0]) * t, lon: a[1] + (b[1] - a[1]) * t, bearing: bearing(a, b)};
+}
+function prepare(doc) {
+  const pts = [], mans = [];
+  (doc.legs || []).forEach(leg => {
+    const c = decode6(leg.shape || ""); if (!c.length) return;
+    const skip = pts.length && hav(pts[pts.length - 1], c[0]) < 3 ? 1 : 0;
+    const base = pts.length - skip;
+    (leg.maneuvers || []).forEach(m => { if (m.begin_shape_index != null) mans.push(Object.assign({}, m, {gi: base + m.begin_shape_index})); });
+    for (let k = skip; k < c.length; k++) pts.push(c[k]);
+  });
+  if (pts.length < 2) throw new Error("В маршруте нет линии");
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
+  mans.forEach(m => { m.s = cum[Math.min(m.gi, pts.length - 1)]; });
+  const r = {doc, name: doc.name || "Маршрут", pts, cum, total: cum[cum.length - 1], mans,
+    km: doc.distance_km, min: doc.duration_min, tollTotal: doc.toll ? doc.toll.total : 0,
+    warnings: doc.warnings || [], tolls: [], restr: []};
+  const zone = (sec, kind) => {
+    const c = decode6(sec.shape); if (c.length < 2) return null;
+    const p0 = project(r, c[0][0], c[0][1], 0, pts.length), p1 = project(r, c[c.length - 1][0], c[c.length - 1][1], 0, pts.length);
+    return Object.assign({}, sec, {kind, coords: c, s0: Math.min(p0.s, p1.s), s1: Math.max(p0.s, p1.s)});
+  };
+  r.tolls = ((doc.toll && doc.toll.sections) || []).filter(s => s.shape).map(s => zone(s, "toll")).filter(Boolean);
+  r.restr = (doc.restricted || []).filter(s => s.shape).map(s => zone(s, s.kind === "forbidden" ? "bad" : "dest")).filter(Boolean);
+  r.zones = [...r.tolls, ...r.restr].map((z, i) => Object.assign(z, {id: "z" + i})).sort((a, b) => a.s0 - b.s0);
+  return r;
+}
+
+// ---------- карта ----------
+function mapInfo() { try { return A ? JSON.parse(A.mapInfo()) : {exists: false, mb: 0}; } catch (e) { return {exists: false, mb: 0}; } }
+function initMap() {
+  S.hasTiles = mapInfo().exists;
+  try {
+    S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night), center: [19.4, 52.1], zoom: 5.4,
+      attributionControl: false, fadeDuration: 0, maxPitch: 60});
+    S.map.on("style.load", addRouteLayers);
+    S.map.on("dragstart", () => { if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
+    S.map.on("error", e => console.log("map error", e && e.error && e.error.message));
+  } catch (e) { S.map = null; showHomeMsg("Карта не запустилась: " + e.message, true); }
+}
+function emptyLine() { return {type: "Feature", geometry: {type: "LineString", coordinates: []}}; }
+function buildGeo(r) {
+  const ll = c => c.map(p => [p[1], p[0]]);
+  const dots = [];
+  r.tolls.forEach(z => { dots.push(z.coords[0], z.coords[z.coords.length - 1]); });
+  return {
+    route: {type: "Feature", geometry: {type: "LineString", coordinates: ll(r.pts)}},
+    done: emptyLine(), off: emptyLine(),
+    toll: {type: "FeatureCollection", features: r.tolls.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
+    restr: {type: "FeatureCollection", features: r.restr.map(z => ({type: "Feature", properties: {kind: z.kind}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
+    dots: {type: "FeatureCollection", features: dots.map(p => ({type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [p[1], p[0]]}}))}
+  };
+}
+function addRouteLayers() {
+  const m = S.map; if (!m || !S.geo) return;
+  Object.keys(S.geo).forEach(id => { if (!m.getSource(id)) m.addSource(id, {type: "geojson", data: S.geo[id]}); });
+  const line = (id, src, paint) => { if (!m.getLayer(id)) m.addLayer({id, type: "line", source: src, layout: {"line-cap": "round", "line-join": "round"}, paint}); };
+  line("route-casing", "route", {"line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 16]});
+  line("route-line", "route", {"line-color": "#1f9d55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
+  line("route-done", "done", {"line-color": "#9aa8a0", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
+  line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
+  line("route-restr", "restr", {"line-color": ["match", ["get", "kind"], "bad", "#e5484d", "#f5a524"],
+    "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 15]});
+  line("route-off", "off", {"line-color": "#f5a524", "line-width": 4, "line-dasharray": [2, 2]});
+  if (!m.getLayer("route-dots")) m.addLayer({id: "route-dots", type: "circle", source: "dots",
+    paint: {"circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#0a84ff", "circle-stroke-width": 3}});
+}
+function setGeo(id, data) { const s = S.map && S.map.getSource(id); if (s) s.setData(data); }
+function clearMarkers() { S.markers.forEach(m => m.remove()); S.markers = []; }
+function pinEl(txt, color) { const d = document.createElement("div"); d.className = "pin"; d.style.background = color; d.textContent = txt; return d; }
+function addMarker(el, lnglat) { if (!S.map) return; S.markers.push(new maplibregl.Marker({element: el}).setLngLat(lnglat).addTo(S.map)); }
+function showRoute(r) {
+  S.route = r; S.geo = buildGeo(r);
+  clearMarkers();
+  if (!S.map) return;
+  if (S.map.getSource("route")) Object.keys(S.geo).forEach(id => setGeo(id, S.geo[id])); else if (S.map.isStyleLoaded()) addRouteLayers();
+  const a = r.pts[0], b = r.pts[r.pts.length - 1];
+  addMarker(pinEl("A", "#1f9d55"), [a[1], a[0]]);
+  addMarker(pinEl("B", "#b4532a"), [b[1], b[0]]);
+  r.restr.forEach(z => {
+    const d = document.createElement("div"); d.className = "sign" + (z.kind === "dest" ? " dest" : "");
+    d.textContent = z.sign === "dest" ? "→" : (z.sign || "✕");
+    addMarker(d, [z.coords[0][1], z.coords[0][0]]);
+  });
+}
+function fitRoute(r) {
+  if (!S.map) return;
+  const b = new maplibregl.LngLatBounds();
+  r.pts.forEach(p => b.extend([p[1], p[0]]));
+  S.map.fitBounds(b, {padding: {top: 60, left: 40, right: 40, bottom: 260}, duration: 600, bearing: 0, pitch: 0});
+}
+function meEl() {
+  const d = document.createElement("div"); d.className = "me";
+  d.innerHTML = '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="rgba(10,132,255,.2)"/><path d="M22 6 L34 36 L22 30 L10 36 Z" fill="#0a84ff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>';
+  return d;
+}
+function placeMe(lat, lon, heading) {
+  if (!S.map) return;
+  if (!S.me) S.me = new maplibregl.Marker({element: meEl(), rotationAlignment: "map", pitchAlignment: "map"}).setLngLat([lon, lat]).addTo(S.map);
+  S.me.setLngLat([lon, lat]).setRotation(heading || 0);
+}
+
+// ---------- экраны ----------
+function show(mode) {
+  S.mode = mode;
+  $("home").hidden = mode !== "home";
+  $("preview").hidden = mode !== "preview";
+  $("hud").hidden = mode !== "nav";
+}
+window.__back = function () {
+  if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
+  if (S.nav) { $("confirm").hidden = false; return true; }
+  if (S.mode === "preview") { closePreview(); return true; }
+  return false;
+};
+function showHomeMsg(t, bad) { $("homeMsg").innerHTML = t ? `<div class="${bad ? "err" : "ok"}">${esc(t)}</div>` : ""; }
+
+function renderChips() {
+  const v = A ? A.voiceState() : ("speechSynthesis" in window ? "ok" : "no");
+  const mi = mapInfo();
+  const chip = (txt, cls) => `<span class="chip ${cls}">${esc(txt)}</span>`;
+  $("chips").innerHTML =
+    chip(S.gpsOn === null ? "GPS: не проверен" : S.gpsOn ? "GPS: включён" : "GPS: выключен", S.gpsOn ? "ok" : S.gpsOn === false ? "bad" : "") +
+    chip(v === "ok" ? "Голос: русский" : v === "no-ru" ? "Голос: нет русского" : "Голос: …", v === "ok" ? "ok" : v === "no-ru" ? "bad" : "") +
+    chip(mi.exists ? "Карта: " + mi.mb + " МБ" : "Карта: нет", mi.exists ? "ok" : "");
+  $("mapState").innerHTML = mi.exists ? `Карта Польши загружена (${mi.mb} МБ).` : "Карта не загружена.";
+  $("btnMapDel").hidden = !mi.exists || mi.busy;
+  $("btnMapNet").hidden = $("btnMapFile").hidden = !!mi.busy;
+  $("btnMapCancel").hidden = !mi.busy;
+  $("mapBar").hidden = !mi.busy;
+}
+function refreshRoutes() {
+  const list = store.list();
+  $("routes").innerHTML = list.length ? list.map(m => `<div class="card rt" data-id="${esc(m.id)}">
+      <div class="b"><div class="n">${esc(m.name)}</div>
+      <div class="m">${fmtKm(m.km || 0)} · ${fmtMin(m.min || 0)}${m.toll ? " · e-TOLL " + zl(m.toll) : ""}</div></div>
+      <button class="primary" data-open="${esc(m.id)}">Открыть</button>
+      <button class="x" data-del="${esc(m.id)}" aria-label="Удалить">✕</button></div>`).join("")
+    : '<div class="hint">Маршрутов пока нет. Получите маршрут с ноутбука или из файла.</div>';
+}
+$("routes").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.open) openRoute(b.dataset.open);
+  else if (b.dataset.del) { store.remove(b.dataset.del); refreshRoutes(); }
+});
+
+function openRoute(id) {
+  try {
+    const text = store.read(id); if (!text) throw new Error("файл маршрута не найден");
+    const r = prepare(JSON.parse(text));
+    showRoute(r); fitRoute(r);
+    $("pvName").textContent = r.name;
+    $("pvInfo").textContent = `${fmtKm(r.km)} · ${fmtMin(r.min)}` + (r.tollTotal ? ` · e-TOLL ${zl(r.tollTotal)}` : "")
+      + (r.restr.some(z => z.kind === "bad") ? " · есть запретные участки" : "");
+    $("pvWarn").innerHTML = r.warnings.filter(w => !/ориентировочный/.test(w)).map(esc).join("<br>");
+    show("preview");
+  } catch (e) { showHomeMsg("Не удалось открыть маршрут: " + e.message, true); }
+}
+function closePreview() {
+  show("home");
+  clearMarkers(); S.route = null; S.geo = null;
+  if (S.map) ["route", "done", "toll", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
+}
+$("pvClose").onclick = closePreview;
+$("pvGo").onclick = () => startNav(false);
+$("pvDemo").onclick = () => startNav(true);
+
+// ---------- голос ----------
+function say(t) {
+  t = clean(t); if (!t) return;
+  S.lastSaid = t; $("said").textContent = t;
+  if (!S.muted) native.speak(t);
+}
+function setMuted(v) { S.muted = v; ls("muted", v ? "1" : "0"); $("btnMute").textContent = v ? "🔇" : "🔊"; if (v && A) A.stopSpeak(); }
+
+// ---------- иконки поворотов ----------
+const TURN_ANGLE = {9: 45, 10: 90, 11: 135, 12: 180, 13: -180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 25, 24: -25, 37: 20, 38: -20};
+function turnSvg(type) {
+  if (type === 4 || type === 5 || type === 6) return '<svg viewBox="0 0 48 48"><path d="M12 6h4v38h-4zM18 8h22l-6 8 6 8H18z"/></svg>';
+  if (type === 26 || type === 27) return '<svg viewBox="0 0 48 48"><path d="M24 8a14 14 0 1 0 14 14h-5a9 9 0 1 1-9-9v5l9-8-9-8z"/></svg>';
+  const a = TURN_ANGLE[type] || 0;
+  return `<svg viewBox="0 0 48 48"><g transform="rotate(${a} 24 24)"><path d="M24 4 L38 22 H29 V44 H19 V22 H10 Z"/></g></svg>`;
+}
+
+// ---------- навигация ----------
+function startNav(demo) {
+  const r = S.route; if (!r) return;
+  S.nav = {route: r, mi: 0, idx: 0, s: 0, said: new Set(), off: false, offN: 0, offSaid: 0, demo, x: 1, timer: null, simS: 0, speed: 0, zoneIn: new Set()};
+  S.follow = true; S.headUp = true; $("btnNorth").textContent = "⬆"; $("btnRecenter").hidden = true;
+  $("demobar").hidden = !demo; $("offroute").hidden = true; $("alert").hidden = true;
+  setMuted(S.muted);
+  show("nav");
+  const first = r.mans.find(m => [1, 2, 3].includes(m.type));
+  r.mans.forEach((m, i) => { if ([1, 2, 3].includes(m.type)) S.nav.said.add("n" + i), S.nav.said.add("f" + i); });
+  say("Маршрут " + (demo ? "для проверки " : "") + "готов. " + fmtDistWordsKm(r.km) + ". " + (first ? clean(first.verbal_pre || first.instruction) : ""));
+  if (demo) {
+    const n = S.nav, p0 = pointAt(r, 0);
+    handleFix({lat: p0.lat, lon: p0.lon, speed: 0, bearing: p0.bearing, acc: 3});
+    n.timer = setInterval(() => {
+      n.simS = Math.min(r.total - 1, n.simS + 16.7 * n.x);
+      const p = pointAt(r, n.simS);
+      handleFix({lat: p.lat, lon: p.lon, speed: 16.7, bearing: p.bearing, acc: 3});
+    }, 1000);
+  } else native.startGps();
+}
+function fmtDistWordsKm(km) { return Math.round(km) + " " + plural(Math.round(km), ["километр", "километра", "километров"]); }
+function stopNav() {
+  const n = S.nav; if (!n) return;
+  if (n.timer) clearInterval(n.timer);
+  if (!n.demo) native.stopGps();
+  S.nav = null;
+  if (A) A.stopSpeak();
+  $("confirm").hidden = true;
+  setGeo("done", emptyLine()); setGeo("off", emptyLine());
+  if (S.map) S.map.easeTo({bearing: 0, pitch: 0, padding: {top: 0, bottom: 0, left: 0, right: 0}, duration: 400});
+  if (S.route) { show("preview"); fitRoute(S.route); } else show("home");
+}
+$("btnStop").onclick = () => { $("confirm").hidden = false; };
+$("cNo").onclick = () => { $("confirm").hidden = true; };
+$("cYes").onclick = stopNav;
+$("btnMute").onclick = () => setMuted(!S.muted);
+$("btnNorth").onclick = () => {
+  S.headUp = !S.headUp; $("btnNorth").textContent = S.headUp ? "⬆" : "N";
+  if (S.lastFix) followCamera(S.lastFix, S.lastPos);
+};
+$("btnNight").onclick = () => {
+  S.night = !S.night; ls("night", S.night ? "1" : "0");
+  if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night));
+};
+$("btnRecenter").onclick = () => { S.follow = true; $("btnRecenter").hidden = true; if (S.lastFix) followCamera(S.lastFix, S.lastPos); };
+document.querySelectorAll("#demobar button").forEach(b => b.onclick = () => { if (S.nav) S.nav.x = +b.dataset.x; });
+
+function handleFix(f) {
+  if (S.nav && S.nav.demo && f.demo !== true && S.nav.timer && f._real) return;
+  S.lastFix = f;
+  if (!S.nav) { if (S.mode === "home") S.gpsOn = true; placeMe(f.lat, f.lon, f.bearing || S.lastHeading); return; }
+  navUpdate(f);
+}
+
+function navUpdate(f) {
+  const n = S.nav, r = n.route;
+  let p = project(r, f.lat, f.lon, n.idx, 200);
+  if (p.d > 80) { const g = project(r, f.lat, f.lon, 0, r.pts.length); if (g.d < p.d) p = g; }
+  const tol = Math.max(45, Math.min(120, (f.acc || 0) * 1.5));
+  const onRoute = p.d <= tol;
+  const speedKmh = (f.speed != null && f.speed >= 0 ? f.speed : n.speed) * 3.6;
+  n.speed = f.speed != null && f.speed >= 0 ? f.speed : n.speed;
+  const moving = speedKmh > 4;
+  if (f.bearing != null && f.bearing >= 0 && moving) S.lastHeading = f.bearing;
+  else if (onRoute && moving) S.lastHeading = p.brg;
+
+  if (onRoute) {
+    if (n.off) { n.off = false; say("Вы вернулись на маршрут."); }
+    n.offN = 0; n.idx = p.i; n.s = p.s;
+  } else {
+    n.offN++;
+    if (n.offN >= 3) {
+      if (!n.off) { n.off = true; n.offSaid = Date.now(); say("Вы съехали с маршрута."); }
+      else if (Date.now() - n.offSaid > 60000) { n.offSaid = Date.now(); say("Вы вне маршрута. До маршрута " + distWords(p.d)); }
+    }
+  }
+  const pos = onRoute ? {lat: p.lat, lon: p.lon} : {lat: f.lat, lon: f.lon};
+  S.lastPos = pos;
+  placeMe(pos.lat, pos.lon, S.lastHeading);
+
+  // пройденная часть
+  const done = r.pts.slice(0, n.idx + 1).map(q => [q[1], q[0]]);
+  if (onRoute) done.push([p.lon, p.lat]);
+  setGeo("done", {type: "Feature", geometry: {type: "LineString", coordinates: done.length > 1 ? done : []}});
+  setGeo("off", onRoute || n.offN < 3 ? emptyLine() : {type: "Feature", geometry: {type: "LineString", coordinates: [[f.lon, f.lat], [p.lon, p.lat]]}});
+
+  voiceAndHud(n, speedKmh, p, f);
+  followCamera(f, pos);
+}
+
+function followCamera(f, pos) {
+  if (!S.map || !S.follow || !pos) return;
+  const sp = (S.nav ? S.nav.speed : 0) * 3.6;
+  const z = sp > 85 ? 13.8 : sp > 60 ? 14.6 : sp > 35 ? 15.3 : sp > 10 ? 16 : 16.8;
+  S.map.easeTo({center: [pos.lon, pos.lat], zoom: z, bearing: S.headUp ? S.lastHeading : 0, pitch: S.headUp ? 45 : 0,
+    padding: {top: Math.round(window.innerHeight * 0.32), bottom: 0, left: 0, right: 0}, duration: 900, easing: t => t, essential: true});
+}
+
+function voiceAndHud(n, speedKmh, p, f) {
+  const r = n.route, s = n.s;
+  const far = speedKmh > 85 ? 2000 : speedKmh > 55 ? 1000 : 500, near = speedKmh > 85 ? 500 : speedKmh > 55 ? 300 : 150;
+  while (n.mi < r.mans.length - 1 && r.mans[n.mi].s < s - 15 && ![4, 5, 6].includes(r.mans[n.mi].type)) n.mi++;
+  const m = r.mans[n.mi], nx = r.mans[n.mi + 1];
+  const arrive = m && [4, 5, 6].includes(m.type);
+  let d = m ? m.s - s : 0;
+  if (m && !n.off) {
+    const pre = clean(m.verbal_pre || m.instruction);
+    if (d <= near && !n.said.has("n" + n.mi)) {
+      n.said.add("n" + n.mi); n.said.add("f" + n.mi);
+      let t = pre;
+      if (nx && nx.s - m.s < 250 && ![4, 5, 6].includes(nx.type)) t += " Затем " + lc(clean(nx.verbal_pre || nx.instruction));
+      say(t);
+    } else if (d > near && d <= far && !n.said.has("f" + n.mi) && !arrive) {
+      n.said.add("f" + n.mi);
+      say("Через " + distWords(d) + " " + lc(pre));
+    }
+  }
+  // зоны: e-TOLL и запреты
+  let alert = null;
+  const prio = {bad: 3, dest: 2, toll: 1};
+  r.zones.forEach(z => {
+    const ahead = z.s0 - s, inside = s >= z.s0 && s <= z.s1, id = z.id;
+    const reason = (z.reasons && z.reasons[0]) || "";
+    if (!inside && s > z.s1) {
+      if (n.zoneIn.has(id) && !n.said.has(id + "o")) {
+        n.said.add(id + "o");
+        if (z.kind === "toll") say("Платный участок закончился."); else if (z.kind === "bad") say("Запретный участок закончился.");
+      }
+      return;
+    }
+    if (!inside && ahead > 0 && ahead <= far && !n.said.has(id + "a")) {
+      n.said.add(id + "a");
+      if (z.kind === "toll") say("Через " + distWords(ahead) + " платная дорога e-TOLL.");
+      else if (z.kind === "bad") say("Внимание! Через " + distWords(ahead) + " участок, запрещённый для вашего грузовика. " + reason);
+      else say("Через " + distWords(ahead) + " участок только для местной доставки.");
+    }
+    if (inside) {
+      n.zoneIn.add(id);
+      if (!n.said.has(id + "i")) {
+        n.said.add(id + "i");
+        if (z.kind === "bad") say("Внимание, вы на запретном участке. " + reason);
+        else if (!n.said.has(id + "a")) say(z.kind === "toll" ? "Платная дорога e-TOLL." : "Участок только для местной доставки.");
+      }
+    }
+    if (ahead <= 2500) {
+      const cand = {z, ahead: Math.max(0, ahead), inside, prio: prio[z.kind]};
+      if (!alert || cand.prio > alert.prio || (cand.prio === alert.prio && cand.ahead < alert.ahead)) alert = cand;
+    }
+  });
+  const al = $("alert");
+  if (alert) {
+    const z = alert.z, reason = (z.reasons && z.reasons[0]) || "";
+    al.className = z.kind; al.hidden = false;
+    if (z.kind === "toll") al.textContent = alert.inside ? "e-TOLL · ещё " + fmtDist(z.s1 - s) : "e-TOLL через " + fmtDist(alert.ahead);
+    else if (z.kind === "bad") al.textContent = (alert.inside ? "ЗАПРЕТ · ещё " + fmtDist(z.s1 - s) : "ЗАПРЕТ через " + fmtDist(alert.ahead)) + (reason ? " · " + reason : "");
+    else al.textContent = alert.inside ? "Только доставка · ещё " + fmtDist(z.s1 - s) : "Только доставка через " + fmtDist(alert.ahead);
+  } else al.hidden = true;
+
+  // экран
+  $("offroute").hidden = !n.off;
+  if (n.off) $("offroute").textContent = "Вы вне маршрута · " + fmtDist(p.d) + " до линии";
+  if (m) {
+    $("turnIcon").innerHTML = turnSvg(m.type);
+    $("turnDist").textContent = arrive && d < 40 ? "Вы прибыли" : fmtDist(Math.max(0, d));
+    $("turnStreet").textContent = clean(m.instruction);
+    $("turnThen").textContent = nx && nx.s - m.s < 600 && !arrive ? "Затем: " + clean(nx.instruction) : "";
+  }
+  const rem = Math.max(0, r.total - s);
+  $("spd").textContent = Math.round(speedKmh);
+  $("rem").textContent = fmtKm(rem / 1000) + " · " + fmtMin(r.min * (rem / r.total));
+  $("remSub").textContent = "осталось" + (r.tollTotal ? " · e-TOLL " + zl(r.tollTotal) : "");
+}
+
+// ---------- ноутбук, файлы, карта ----------
+function laptopBase() {
+  let v = $("ip").value.trim().replace(/\/+$/, "");
+  if (!v) return "";
+  if (!/^https?:\/\//.test(v)) v = "http://" + (v.includes(":") ? v : v + ":8080");
+  return v;
+}
+$("ip").value = ls("ip") || "";
+$("btnLaptop").onclick = () => {
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука.", true); return; }
+  ls("ip", $("ip").value.trim());
+  $("laptopList").innerHTML = '<div class="hint">Подключаюсь…</div>'; showHomeMsg("");
+  native.fetchText(base + "/routes", (ok, text) => {
+    if (!ok) { $("laptopList").innerHTML = ""; showHomeMsg("Ноутбук не отвечает: " + text + ". Проверьте, что он в той же Wi-Fi и сервер запущен.", true); return; }
+    let items = []; try { items = JSON.parse(text); } catch (e) { /* пусто */ }
+    $("laptopList").innerHTML = items.length ? items.map(i => `<div class="item rt"><div class="b"><div class="n">${esc(i.name || "Маршрут")}</div>
+        <div class="m">${esc((i.created || "").replace("T", " ").slice(0, 16))}</div></div>
+        <button class="primary" data-get="${esc(i.id)}">Скачать</button></div>`).join("")
+      : '<div class="hint">На ноутбуке нет сохранённых маршрутов. Постройте маршрут и нажмите «Сохранить маршрут».</div>';
+  });
+};
+$("laptopList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-get]"); if (!b) return;
+  b.disabled = true; b.textContent = "Строю…";
+  native.importUrl(laptopBase() + "/routes/" + b.dataset.get + "/app", (ok, text) => {
+    b.disabled = false; b.textContent = "Скачать";
+    if (!ok) { showHomeMsg("Не удалось скачать: " + text, true); return; }
+    refreshRoutes(); showHomeMsg("Маршрут скачан. Он в списке «Маршруты» выше.");
+  });
+});
+$("btnFile").onclick = () => { if (A) A.pickRouteFile(); else $("fileIn").click(); };
+$("fileIn").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => { try { store.addText(t); refreshRoutes(); showHomeMsg("Маршрут добавлен."); } catch (err) { showHomeMsg(err.message, true); } });
+};
+$("btnMapNet").onclick = () => {
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  if (!A) { showHomeMsg("Загрузка карты работает только в приложении.", true); return; }
+  ls("ip", $("ip").value.trim()); showHomeMsg(""); A.downloadMap(base + "/map/poland.mbtiles"); setTimeout(renderChips, 200);
+};
+$("btnMapFile").onclick = () => { if (A) { showHomeMsg(""); A.pickMapFile(); setTimeout(renderChips, 800); } else showHomeMsg("Только в приложении.", true); };
+$("btnMapDel").onclick = () => { if (A) A.deleteMap(); };
+$("btnMapCancel").onclick = () => { if (A) A.cancelMap(); };
+$("btnVoice").onclick = () => {
+  const v = A ? A.voiceState() : "ok";
+  $("testOut").textContent = v === "no-ru" ? "На телефоне нет русского голоса: Настройки → Общие → Синтез речи → добавьте русский язык." : "";
+  native.speak("Проверка голоса. Через триста метров поверните направо.");
+  renderChips();
+};
+$("btnGps").onclick = () => {
+  $("testOut").textContent = "Ищу спутники… выйдите на открытое место.";
+  native.startGps();
+};
+
+window.__native = {
+  onGps(lat, lon, speed, brg, acc) {
+    S.gpsOn = true;
+    if (S.mode === "home") { $("testOut").textContent = `GPS работает: ${lat.toFixed(5)}, ${lon.toFixed(5)} (точность ${Math.round(acc)} м)`; renderChips(); native.stopGps(); return; }
+    handleFix({lat, lon, speed: speed < 0 ? null : speed, bearing: brg < 0 ? null : brg, acc: acc < 0 ? null : acc, _real: true});
+  },
+  onGpsState(on) { S.gpsOn = on; if (!on) $("testOut").textContent = "GPS выключен: включите геолокацию в настройках телефона."; renderChips(); },
+  onPermission(ok) { if (!ok) { S.gpsOn = false; showHomeMsg("Без доступа к местоположению ведение по маршруту не работает.", true); } renderChips(); },
+  onError(msg) { showHomeMsg(msg, true); },
+  onRouteImported(meta) { refreshRoutes(); showHomeMsg("Маршрут добавлен: " + (JSON.parse(meta).name || "")); },
+  onFetch(id, ok, text) { const cb = S.cbs[id]; delete S.cbs[id]; if (cb) cb(ok, text); },
+  onMapProgress(done, total) {
+    $("mapBar").hidden = false; $("btnMapNet").hidden = $("btnMapFile").hidden = true; $("btnMapCancel").hidden = false;
+    $("mapFill").style.width = (total > 0 ? Math.min(100, done / total * 100) : 50) + "%";
+    $("mapState").textContent = "Загрузка карты: " + Math.round(done / 1e6) + (total > 0 ? " из " + Math.round(total / 1e6) : "") + " МБ";
+  },
+  onMapDone(ok, msg) {
+    S.hasTiles = mapInfo().exists; renderChips();
+    if (!ok) showHomeMsg("Карта: " + msg, true);
+    else { showHomeMsg(S.hasTiles ? "Карта готова." : "Карта удалена."); if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night)); }
+  }
+};
+
+// ---------- старт ----------
+initMap();
+refreshRoutes(); renderChips(); setMuted(S.muted); show("home");
+if (A) setTimeout(renderChips, 1500);  // голос успевает инициализироваться

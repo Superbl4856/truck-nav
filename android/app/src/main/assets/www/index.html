@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Truck Nav</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="map"></div>
+
+<!-- навигация -->
+<div id="hud" hidden>
+  <div id="turn" class="card">
+    <div id="turnIcon"></div>
+    <div class="turnText">
+      <div id="turnDist">—</div>
+      <div id="turnStreet"></div>
+      <div id="turnThen"></div>
+    </div>
+  </div>
+  <div id="alert" hidden></div>
+  <div id="offroute" hidden>Вы вне маршрута</div>
+  <div id="said"></div>
+  <div id="side">
+    <button id="btnMute" class="round" aria-label="Голос">🔊</button>
+    <button id="btnNorth" class="round" aria-label="Север сверху">⬆</button>
+    <button id="btnNight" class="round" aria-label="Ночной режим">☾</button>
+    <button id="btnRecenter" class="round" hidden aria-label="К моей позиции">◎</button>
+  </div>
+  <div id="demobar" hidden>Демо:
+    <button data-x="1">×1</button><button data-x="5">×5</button><button data-x="20">×20</button>
+  </div>
+  <div id="bottom" class="card">
+    <div class="stat"><div id="spd">0</div><small>км/ч</small></div>
+    <div class="stat grow"><div id="rem">—</div><small id="remSub">осталось</small></div>
+    <button id="btnStop" class="danger">Стоп</button>
+  </div>
+</div>
+
+<!-- просмотр маршрута -->
+<div id="preview" class="sheet" hidden>
+  <div id="pvName" class="h2"></div>
+  <div id="pvInfo"></div>
+  <div id="pvWarn"></div>
+  <div class="row">
+    <button id="pvGo" class="primary">Поехали</button>
+    <button id="pvDemo">Демо-проезд</button>
+    <button id="pvClose">Назад</button>
+  </div>
+</div>
+
+<!-- главный экран -->
+<div id="home">
+  <div class="wrap">
+    <h1>Truck Nav</h1>
+    <div id="chips"></div>
+
+    <h2>Маршруты</h2>
+    <div id="routes"></div>
+
+    <h2>Получить маршрут</h2>
+    <div class="card">
+      <label>Адрес ноутбука (в той же Wi-Fi)
+        <input id="ip" type="text" inputmode="url" placeholder="например, 192.168.43.20:8080" autocomplete="off"></label>
+      <div class="row">
+        <button id="btnLaptop" class="primary">С ноутбука</button>
+        <button id="btnFile">Из файла</button>
+      </div>
+      <div id="laptopList"></div>
+    </div>
+
+    <h2>Оффлайн-карта Польши</h2>
+    <div class="card">
+      <div id="mapState"></div>
+      <div id="mapBar" hidden><div id="mapFill"></div></div>
+      <div class="row">
+        <button id="btnMapNet">Скачать с ноутбука</button>
+        <button id="btnMapFile">Выбрать файл</button>
+        <button id="btnMapDel" hidden>Удалить</button>
+        <button id="btnMapCancel" hidden>Отмена</button>
+      </div>
+      <small class="hint">Без карты вы видите только линию маршрута, подсказки и голос работают.</small>
+    </div>
+
+    <h2>Проверка</h2>
+    <div class="card">
+      <div class="row">
+        <button id="btnVoice">Проверить голос</button>
+        <button id="btnGps">Проверить GPS</button>
+      </div>
+      <div id="testOut" class="hint"></div>
+    </div>
+    <div id="homeMsg"></div>
+    <input id="fileIn" type="file" accept=".json,application/json" hidden>
+  </div>
+</div>
+
+<div id="confirm" hidden>
+  <div class="card">
+    <div class="h2">Остановить навигацию?</div>
+    <div class="row"><button id="cYes" class="danger">Остановить</button><button id="cNo">Продолжить</button></div>
+  </div>
+</div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="mapstyle.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

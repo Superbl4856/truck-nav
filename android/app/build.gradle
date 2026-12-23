@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'pl.trucknav.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'pl.trucknav.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+    }
+
+    // Постоянный ключ подписи, чтобы новую версию можно было ставить поверх старой без удаления.
+    // Это учебный ключ для личной установки, не для Google Play.
+    signingConfigs {
+        debug {
+            storeFile file('../debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.debug }
+    }
+    lint { abortOnError false }
+}

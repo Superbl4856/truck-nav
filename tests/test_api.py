@@ -86,3 +86,17 @@ def test_saved_routes(monkeypatch, tmp_path):
         assert c.delete(f"/routes/{rid}").status_code == 200
         assert c.delete(f"/routes/{rid}").status_code == 404
         assert c.get("/routes").json() == []
+
+
+def test_app_file_and_map_info(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        c.app.state.valhalla = FakeValhalla()
+        r = c.post("/route/app?name=Test", json=BODY)
+        assert r.status_code == 200
+        d = json.loads(r.content)
+        assert d["format"] == "truck-nav-route" and d["name"] == "Test"
+        assert d["vehicle"]["height_m"] == 3.9 and d["legs"][0]["maneuvers"][0]["instruction"]
+        assert "verbal_pre" in d["legs"][0]["maneuvers"][0]
+        assert "attachment" in r.headers["content-disposition"]
+        assert c.get("/map/info").json()["available"] is False
+        assert c.get("/map/poland.mbtiles").status_code == 404

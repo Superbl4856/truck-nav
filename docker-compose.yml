@@ -25,10 +25,12 @@ services:
       - TOLL_WAYS_PATH=/data/toll_ways.json
       - TOLL_OVERRIDES_PATH=/data/toll_overrides.json
       - RESTRICTED_WAYS_PATH=/data/restricted_ways.json
+      - MAP_PATH=/map/poland.mbtiles
       - SAVED_ROUTES_PATH=/saved/routes.json
     volumes:
       - ./data:/data:ro
       - ./saved:/saved
+      - ./map:/map:ro
     depends_on:
       - valhalla
     restart: unless-stopped
@@ -41,3 +43,15 @@ services:
     volumes:
       - .:/work
     command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json --restrictions data/restricted_ways.json"
+
+  tiles:
+    # Одноразовая задача: оффлайн-карта Польши для приложения (запуск: docker compose run --rm tiles).
+    # Занимает 15-40 минут, скачивает вспомогательные данные, результат ~1 ГБ в папке map/
+    image: ghcr.io/onthegomap/planetiler:latest
+    profiles: ["tools"]
+    environment:
+      - JAVA_TOOL_OPTIONS=-Xmx6g
+    volumes:
+      - ./valhalla_data:/osm:ro
+      - ./map:/data
+    command: --osm-path=/osm/poland-latest.osm.pbf --output=/data/poland.mbtiles --download --force
