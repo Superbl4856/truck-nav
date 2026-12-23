@@ -127,13 +127,18 @@ def collect_geometry(pbf_path: str, refs: dict) -> dict:
 
     need = {n for lst in refs.values() for n in lst}
     pos: dict[int, tuple] = {}
-
-    class Nodes(osmium.SimpleHandler):
-        def node(self, n):
+    try:  # быстрый путь: нужные узлы отбирает сама библиотека (на C++), а не Python
+        fp = osmium.FileProcessor(pbf_path, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(list(need)))
+        for n in fp:
             if n.id in need and n.location.valid():
                 pos[n.id] = (round(n.location.lat, 5), round(n.location.lon, 5))
+    except AttributeError:  # старая версия osmium: медленный путь
+        class Nodes(osmium.SimpleHandler):
+            def node(self, n):
+                if n.id in need and n.location.valid():
+                    pos[n.id] = (round(n.location.lat, 5), round(n.location.lon, 5))
 
-    Nodes().apply_file(pbf_path)
+        Nodes().apply_file(pbf_path)
     geo = {}
     for wid, lst in refs.items():
         pts = [list(pos[n]) for n in lst if n in pos]
