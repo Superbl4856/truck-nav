@@ -1,0 +1,134 @@
+import json
+
+from fastapi.testclient import TestClient
+
+from app import corrections as corr
+from app.models import Vehicle
+from test_gpx import encode6
+
+Q = [(52.0, 17.0), (52.1, 17.1), (52.2, 17.2), (52.3, 17.3)]
+
+
+def test_deny_applies_only_if_truck_exceeds_sign():
+    items = [
+        {"id": "a", "lat": 52.1, "lon": 17.1, "kind": "deny", "sign": "height", "value": 3.9},
+        {"id": "b", "lat": 52.2, "lon": 17.2, "kind": "deny", "sign": "weight", "value": 44.0},
+        {"id": "c", "lat": 52.3, "lon": 17.3, "kind": "deny", "sign": "other", "value": None},
+        {"id": "d", "lat": 52.4, "lon": 17.4, "kind": "allow", "sign": "other", "value": None},
+        {"id": "e", "lat": 52.5, "lon": 17.5, "kind": "deny", "sign": "other", "value": None, "deleted": True},
+    ]
+    got = corr.denies(items, Vehicle(height_m=4.0, weight_t=40))
+    assert got == [(52.1, 17.1), (52.3, 17.3)]  # 4.0 м > 3.9; 40 т < 44 т; «другое» всегда
+    assert corr.denies(items, Vehicle(height_m=3.8, weight_t=40)) == [(52.3, 17.3)]
+    assert corr.allows(items) == [(52.4, 17.4)]
+
+
+def test_merge_newer_wins_and_tombstone(tmp_path):
+    p = str(tmp_path / "c.json")
+    base = {"id": "x", "lat": 52, "lon": 17, "kind": "deny", "sign": "height", "value": 3.9, "updated": 100}
+    corr.merge(p, [base])
+    corr.merge(p, [{**base, "value": 3.5, "updated": 50}])  # старее — игнор
+    assert corr.load(p)[0]["value"] == 3.9
+    corr.merge(p, [{**base, "deleted": True, "updated": 200}])
+    assert corr.active(corr.load(p)) == [] and len(corr.load(p)) == 1
+    assert corr.merge(p, [{"id": "bad", "lat": 999, "lon": 0, "kind": "deny"}])  # мусор отброшен
+    assert len(corr.load(p)) == 1
+
+
+def test_near_any_and_describe():
+    assert corr.near_any([(52.0, 17.0), (52.0, 17.001)], [(52.0, 17.0005)], 100)
+    assert not corr.near_any([(52.0, 17.0), (52.0, 17.001)], [(52.01, 17.0)], 100)
+    assert corr.describe({"kind": "deny", "sign": "height", "value": 3.9, "note": ""}) == "нельзя: высота 3.9 м"
+
+
+class FakeV:
+    """truck: длинный маршрут (30 км), auto: короткий через точку (20 км)."""
+    def __init__(self, alt_edges_way=7):
+        self.excl = []
+        self.alt_way = alt_edges_way
+
+    async def status(self):
+        return {}
+
+    async def route(self, points, opts, language, costing="truck", exclude=None):
+        self.excl.append((costing, exclude, len(points)))
+        legs_n = len(points) - 1
+        n = 30 if costing == "truck" else 10 * legs_n
+        return {"summary": {"length": n, "time": n * 60}, "legs": [{
+            "shape": encode6(Q), "summary": {"length": n / legs_n, "time": n * 60 / legs_n},
+            "maneuvers": [{"instruction": "Начните", "type": 1, "begin_shape_index": 0},
+                          {"instruction": "Прибыли", "type": 4, "begin_shape_index": 3}]}
+            for _ in range(len(points) - 1)]}
+
+    async def trace_edges(self, shape, opts, costing="truck"):
+        way = self.alt_way if costing == "auto" else 1
+        first = [Q[0], (52.1015, 17.1), Q[1]] if costing == "auto" else list(Q[:2])
+        return [{"way_id": way, "length": 10.0, "names": ["x"], "coords": first},
+                {"way_id": 8 if costing == "auto" else 1, "length": 10.0, "names": ["x"], "coords": list(Q[1:3])}]
+
+
+BODY = {"origin": {"lat": 52.0, "lon": 17.0}, "destination": {"lat": 52.3, "lon": 17.3},
+        "vehicle": {"weight_t": 40, "height_m": 4.0}, "toll": {"gvw_permitted_t": 40, "euro_class": 6}}
+
+
+def _client(monkeypatch, tmp_path, corrections, restr_ways):
+    ways = tmp_path / "w.json"; ways.write_text(json.dumps({"ways": {}}))
+    restr = tmp_path / "r.json"; restr.write_text(json.dumps({"ways": restr_ways}))
+    cp = tmp_path / "corr.json"; cp.write_text(json.dumps(corrections))
+    monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
+    monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
+    monkeypatch.setenv("RESTRICTED_WAYS_PATH", str(restr))
+    monkeypatch.setenv("CORRECTIONS_PATH", str(cp))
+    from app.main import app
+    return TestClient(app)
+
+
+def test_deny_is_sent_as_exclude(monkeypatch, tmp_path):
+    items = [{"id": "a", "lat": 52.15, "lon": 17.15, "kind": "deny", "sign": "height", "value": 3.9, "updated": 1},
+             {"id": "b", "lat": 52.25, "lon": 17.25, "kind": "deny", "sign": "height", "value": 4.5, "updated": 1}]
+    with _client(monkeypatch, tmp_path, items, {}) as c:
+        f = FakeV(); c.app.state.valhalla = f
+        d = c.post("/route", json=BODY).json()
+        assert f.excl[0] == ("truck", [(52.15, 17.15)], 2)  # знак 4.5 м не касается грузовика 4.0 м
+        assert any("Учтено ваших отметок" in w for w in d["warnings"])
+
+
+def test_allow_uses_shorter_route_through_point(monkeypatch, tmp_path):
+    items = [{"id": "a", "lat": 52.1015, "lon": 17.1, "kind": "allow", "sign": "other", "updated": 1}]
+    # у карты ничего не запрещено на короткой дороге (way 7), кроме неё самой в «allow»-точке — разрешено
+    with _client(monkeypatch, tmp_path, items, {"7": {"hgv": "no"}}) as c:
+        f = FakeV(); c.app.state.valhalla = f
+        d = c.post("/route", json=BODY).json()
+        assert d["distance_km"] == 20.0
+        assert any("проезжий" in w for w in d["warnings"])
+        assert d["restricted"] == []
+
+
+def test_allow_rejected_when_other_restriction_on_alt(monkeypatch, tmp_path):
+    items = [{"id": "a", "lat": 52.1015, "lon": 17.1, "kind": "allow", "sign": "other", "updated": 1}]
+    far = {"id": "z"}
+    with _client(monkeypatch, tmp_path, items, {"7": {"hgv": "no"}}) as c:
+        class F2(FakeV):
+            async def trace_edges(self, shape, opts, costing="truck"):
+                e = await super().trace_edges(shape, opts, costing)
+                if costing == "auto":  # второе ребро далеко от точки «можно» и запрещено
+                    e[1]["way_id"] = 7
+                    e[1]["coords"] = [(52.25, 17.25), (52.3, 17.3)]
+                return e
+        c.app.state.valhalla = F2()
+        d = c.post("/route", json=BODY).json()
+        assert d["distance_km"] == 30.0
+        assert not any("проезжий" in w for w in d["warnings"])
+
+
+def test_sync_endpoints(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path, [], {}) as c:
+        it = {"id": "p1", "lat": 52.1, "lon": 17.1, "kind": "deny", "sign": "weight", "value": 7.5, "updated": 10}
+        r = c.post("/corrections/sync", json={"items": [it]})
+        assert r.status_code == 200 and r.json()[0]["id"] == "p1"
+        assert len(c.get("/corrections").json()) == 1
+        assert c.delete("/corrections/p1").status_code == 200
+        assert c.get("/corrections").json() == []
+        full = c.post("/corrections/sync", json={"items": []}).json()
+        assert full[0]["deleted"] is True
+        assert c.delete("/corrections/nope").status_code == 404

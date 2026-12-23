@@ -13,7 +13,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from .config import get_settings
+from . import corrections as corr
 from .gpx import build_gpx, decode_polyline6, encode_polyline6
+from .corrections import near_any
 from .restrict import check_way, load_restrictions, restricted_sections
 from . import saved
 from .models import RouteRequest, SaveRouteRequest, Vehicle
@@ -32,6 +34,7 @@ async def lifespan(app: FastAPI):
         s["toll_ways_path"], s["toll_overrides_path"])
     app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
     app.state.startup_warnings += r_warn
+    app.state.corrections_path = s["corrections_path"]
     yield
     await http.aclose()
 
@@ -109,16 +112,17 @@ def _midpoint(coords: list) -> tuple[float, float]:
     return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
 
 
-async def find_mid(a, b, st, opts: dict, language: str, vehicle):
+async def find_mid(a, b, st, opts: dict, language: str, vehicle, deny=(), allow=()):
     """Маршрут между двумя разрешёнными точками. Сначала настоящий грузовой (Valhalla);
     если его нет, то обычный, в обход рёбер, где грузовику нельзя по тегам карты."""
     pts = [{"lat": a[0], "lon": a[1]}, {"lat": b[0], "lon": b[1]}]
     try:
-        mleg = (await st.valhalla.route(pts, opts, language))["legs"][0]
+        mleg = (await st.valhalla.route(pts, opts, language,
+                                            **({"exclude": list(deny)} if deny else {})))["legs"][0]
         return mleg, await st.valhalla.trace_edges(mleg["shape"], opts)
     except ValhallaError:
         pass
-    best, excl = None, []
+    best, excl = None, list(deny)
     for _ in range(4):
         try:
             mleg = (await st.valhalla.route(pts, {}, language, costing="auto",
@@ -128,19 +132,22 @@ async def find_mid(a, b, st, opts: dict, language: str, vehicle):
             break
         best = (mleg, medges)
         bad = [e for e in medges if e.get("coords")
-               and check_way(st.restrictions.get(e.get("way_id")), vehicle)]
+               and check_way(st.restrictions.get(e.get("way_id")), vehicle)
+               and not near_any(e["coords"], allow)]
         if not bad:
             break
         excl = (excl + [_midpoint(e["coords"]) for e in bad])[:50]
     return best
 
 
-async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str, vehicle):
+async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str, vehicle,
+                     deny=(), allow=()):
     """Обычный (auto) маршрут может начинаться/кончаться в запретной зоне — эти «хвосты»
     остаются как есть (будут красными). Всё между первым и последним разрешённым ребром
     пересчитывается: грузовым маршрутом, а если его нет, то в обход запретных дорог."""
     restr = st.restrictions
-    flags = [check_way(restr.get(e.get("way_id")), vehicle) is not None for e in edges]
+    flags = [check_way(restr.get(e.get("way_id")), vehicle) is not None
+             and not near_any(e.get("coords"), allow) for e in edges]
     legal = [k for k, f in enumerate(flags) if not f]
     if not legal:
         return None
@@ -150,7 +157,7 @@ async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str
     a, b = edges[i].get("coords"), edges[j].get("coords")
     if not a or not b:
         return None
-    found = await find_mid(a[0], b[-1], st, opts, language, vehicle)
+    found = await find_mid(a[0], b[-1], st, opts, language, vehicle, deny, allow)
     if not found:
         return None
     mleg, mid_edges = found
@@ -181,23 +188,72 @@ async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str
     return new_leg, edges[:i] + mid_edges + edges[j + 1:]
 
 
+async def try_allow_route(points, allow, base_trip, st, req, go):
+    """Водитель отметил «здесь можно проехать» там, где карта запрещает. Пробуем маршрут через
+    такую точку (обычные дороги). Берём его, только если он короче и на нём нет других запретов."""
+    base_len = float(base_trip["summary"]["length"])
+    legs_pts = [decode_polyline6(l["shape"]) for l in base_trip["legs"]]
+    cands = []
+    for p in allow:
+        best = min(((corr.nearest_vertex(c, p), k) for k, c in enumerate(legs_pts)), default=None)
+        if best and 60 < best[0] <= 3000:  # дальше 3 км не имеет смысла; ближе 60 м — уже едем там
+            cands.append((best[0], best[1], p))
+    for _, k, p in sorted(cands)[:3]:
+        pts = points[:k + 1] + [{"lat": p[0], "lon": p[1]}] + points[k + 1:]
+        try:
+            trip = await go("auto", {}, pts)
+            if float(trip["summary"]["length"]) > base_len * 0.98:
+                continue
+            edges = []
+            for leg in trip["legs"]:
+                edges += await st.valhalla.trace_edges(leg["shape"], {}, costing="auto")
+        except ValhallaError:
+            continue
+        if not restricted_sections(edges, st.restrictions, req.vehicle, allow):
+            return trip
+    return None
+
+
 async def build_route(req: RouteRequest, st) -> dict:
     opts = truck_options(req.vehicle)
     points = [req.origin.model_dump(), *[p.model_dump() for p in req.via],
               req.destination.model_dump()]
 
+    items = corr.load(getattr(st, "corrections_path", None))
+    deny = corr.denies(items, req.vehicle)
+    allow = corr.allows(items)
+    notes: list[str] = []
+
+    async def go(costing: str, o: dict, pts: list[dict]):
+        """Маршрут с учётом отметок «нельзя»; если с ними маршрута нет, то без них (с предупреждением)."""
+        kw = {} if costing == "truck" else {"costing": costing}
+        try:
+            return await st.valhalla.route(pts, o, req.language, **kw,
+                                           **({"exclude": deny} if deny else {}))
+        except ValhallaError as e:
+            if not deny or e.code not in RELAX_CODES:
+                raise
+            if not any("не учтены" in n for n in notes):
+                notes.append("Ваши отметки «нельзя проехать» не учтены: с ними маршрута нет.")
+            return await st.valhalla.route(pts, o, req.language, **kw)
+
     relaxed = False
+    via_allow = False
     try:
-        trip = await st.valhalla.route(points, opts, req.language)
+        trip = await go("truck", opts, points)
     except ValhallaError as e:
         if e.code not in RELAX_CODES:
             raise http_error(e)
         try:  # маршрут без ограничений грузовика — чтобы показать, где именно нельзя
-            trip = await st.valhalla.route(points, {}, req.language, costing="auto")
+            trip = await go("auto", {}, points)
         except ValhallaError:
             raise http_error(e)
         relaxed = True
-    t_costing, t_opts = ("auto", {}) if relaxed else ("truck", opts)
+    if not relaxed and allow and st.restrictions:
+        alt = await try_allow_route(points, allow, trip, st, req, go)
+        if alt:
+            trip, via_allow = alt, True
+    t_costing, t_opts = ("auto", {}) if (relaxed or via_allow) else ("truck", opts)
 
     legs, edges, warnings = [], [], list(st.startup_warnings)
     toll, trace_ok = None, True
@@ -215,7 +271,8 @@ async def build_route(req: RouteRequest, st) -> dict:
                                 "стоимость проезда не рассчитана.")
             trace_ok = False
         if relaxed and leg_edges and st.restrictions:
-            stitched = await stitch_leg(leg, leg_edges, st, opts, req.language, req.vehicle)
+            stitched = await stitch_leg(leg, leg_edges, st, opts, req.language, req.vehicle,
+                                        deny, allow)
             if stitched:
                 leg_d, leg_edges = stitched
         legs.append(leg_d)
@@ -227,7 +284,7 @@ async def build_route(req: RouteRequest, st) -> dict:
                             req.toll.zero_emission, req.date or date.today())
         warnings = warnings + toll["warnings"]
 
-    restricted = restricted_sections(edges, st.restrictions, req.vehicle) if st.restrictions else []
+    restricted = restricted_sections(edges, st.restrictions, req.vehicle, allow) if st.restrictions else []
     forb = sum(s["km"] for s in restricted if s["kind"] == "forbidden")
     dest = sum(s["km"] for s in restricted if s["kind"] == "destination")
     if relaxed:
@@ -242,9 +299,16 @@ async def build_route(req: RouteRequest, st) -> dict:
     if relaxed and st.restrictions and forb == 0:
         warnings.append("Карта не показывает, чем именно ограничен проезд: смотрите знаки.")
 
-    distance = (round(sum(l["distance_km"] for l in legs), 2) if relaxed
+    if deny:
+        warnings.append(f"Учтено ваших отметок «нельзя проехать»: {len(deny)}.")
+    if via_allow:
+        warnings.append("Маршрут идёт через участок, который вы отметили как проезжий (это ваша "
+                        "отметка, карта его запрещает). Ориентируйтесь на знаки.")
+    warnings += notes
+    use_legs = relaxed or via_allow
+    distance = (round(sum(l["distance_km"] for l in legs), 2) if use_legs
                 else round(trip["summary"]["length"], 2))
-    duration = (round(sum(l["duration_min"] for l in legs), 1) if relaxed
+    duration = (round(sum(l["duration_min"] for l in legs), 1) if use_legs
                 else round(trip["summary"]["time"] / 60, 1))
     return {
         "distance_km": distance,
@@ -340,6 +404,27 @@ async def routes_app(route_id: str, request: Request):
         raise HTTPException(404, "Маршрут не найден")
     req = RouteRequest.model_validate(item["request"])
     return await app_response(req, request, item["name"], f"{item['name']}.truckroute.json")
+
+
+@app.get("/corrections")
+async def corrections_list(request: Request):
+    return corr.active(corr.load(request.app.state.corrections_path))
+
+
+@app.post("/corrections/sync")
+async def corrections_sync(body: dict, request: Request):
+    """Телефон присылает все свои отметки, получает общий список (с метками удаления)."""
+    items = body.get("items")
+    if not isinstance(items, list) or len(items) > 2000:
+        raise HTTPException(400, "Ожидается {\"items\": [...]}")
+    return corr.merge(request.app.state.corrections_path, items)
+
+
+@app.delete("/corrections/{cid}")
+async def corrections_delete(cid: str, request: Request):
+    if not corr.remove(request.app.state.corrections_path, cid):
+        raise HTTPException(404, "Отметка не найдена")
+    return {"ok": True}
 
 
 @app.get("/map/info")

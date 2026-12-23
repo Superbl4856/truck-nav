@@ -13,5 +13,6 @@ def get_settings() -> dict:
         "map_path": os.getenv("MAP_PATH", "map/poland.mbtiles"),
         "tariffs_path": os.getenv("TARIFFS_PATH", str(BASE_DIR / "tariffs.yaml")),
         "saved_routes_path": os.getenv("SAVED_ROUTES_PATH", "saved/routes.json"),
+        "corrections_path": os.getenv("CORRECTIONS_PATH", "saved/corrections.json"),
         "timeout": float(os.getenv("VALHALLA_TIMEOUT", "60")),
     }

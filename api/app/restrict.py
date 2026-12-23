@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from .corrections import near_any
 from .gpx import encode_polyline6
 
 
@@ -41,12 +42,14 @@ def check_way(r: Optional[dict], v) -> Optional[tuple[str, str, str]]:
     return None
 
 
-def restricted_sections(edges: list[dict], restrictions: dict[int, dict], v) -> list[dict]:
+def restricted_sections(edges: list[dict], restrictions: dict[int, dict], v, allow=()) -> list[dict]:
     """Подряд идущие рёбра с ограничением одного вида сливаются в участок с геометрией."""
     out: list[dict] = []
     gap = True
     for e in edges:
         res = check_way(restrictions.get(e.get("way_id")), v)
+        if res and allow and near_any(e.get("coords"), allow):
+            res = None  # водитель отметил: здесь можно проехать
         if not res:
             gap = True
             continue

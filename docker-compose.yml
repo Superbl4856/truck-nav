@@ -27,6 +27,7 @@ services:
       - RESTRICTED_WAYS_PATH=/data/restricted_ways.json
       - MAP_PATH=/map/poland.mbtiles
       - SAVED_ROUTES_PATH=/saved/routes.json
+      - CORRECTIONS_PATH=/saved/corrections.json
     volumes:
       - ./data:/data:ro
       - ./saved:/saved
