@@ -58,6 +58,7 @@ const clean = t => String(t || "").replace(/\s+/g, " ").replace(/\s+([.,])/g, "$
 
 // ---------- состояние ----------
 const S = {
+  remote: [],
   map: null, hasTiles: false, night: ls("night") === "1", layer: ls("layer") || "map", headUp: true, follow: true, muted: ls("muted") === "1",
   route: null, geo: null, nav: null, mode: "home", gpsOn: null, markers: [], me: null, lastHeading: 0,
   lastSaid: "", lastFix: null, cbs: {}, cbId: 1, watchId: null
@@ -309,19 +310,37 @@ function renderChips() {
   $("btnMapCancel").hidden = !mi.busy;
   $("mapBar").hidden = !mi.busy;
 }
-function refreshRoutes() {
+function refreshRoutes() {  // один список: что ещё на ноутбуке (Скачать) и что уже на телефоне (Открыть)
   const list = store.list();
-  $("routes").innerHTML = list.length ? list.map(m => `<div class="card rt" data-id="${esc(m.id)}">
+  let dl = {}; try { dl = JSON.parse(ls("dl") || "{}"); } catch (e) { /* пусто */ }
+  const have = new Set(list.map(m => String(m.id))), names = new Set(list.map(m => (m.name || "").toLowerCase()));
+  const remote = (S.remote || []).filter(r => !(dl[r.id] ? have.has(String(dl[r.id])) : names.has((r.name || "").toLowerCase())));
+  const rows = remote.map(r => `<div class="card rt" data-id="r${esc(r.id)}">
+      <div class="b"><div class="n">${esc(r.name || "Маршрут")}</div>
+      <div class="m">на ноутбуке · ${esc((r.created || "").replace("T", " ").slice(0, 16))}</div></div>
+      <button class="primary" data-get="${esc(r.id)}">Скачать</button></div>`)
+    .concat(list.map(m => `<div class="card rt" data-id="${esc(m.id)}">
       <div class="b"><div class="n">${esc(m.name)}</div>
       <div class="m">${fmtKm(m.km || 0)} · ${fmtMin(m.min || 0)}${m.toll ? " · e-TOLL " + zl(m.toll) : ""}</div></div>
       <button class="primary" data-open="${esc(m.id)}">Открыть</button>
-      <button class="x" data-del="${esc(m.id)}" aria-label="Удалить">✕</button></div>`).join("")
-    : '<div class="hint">Маршрутов пока нет. Получите маршрут с ноутбука или из файла.</div>';
+      <button class="x" data-del="${esc(m.id)}" aria-label="Удалить">✕</button></div>`));
+  $("routes").innerHTML = rows.length ? rows.join("")
+    : '<div class="hint">Маршрутов пока нет. Нажмите «С ноутбука» ниже или «Из файла».</div>';
 }
 $("routes").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.open) openRoute(b.dataset.open);
   else if (b.dataset.del) { store.remove(b.dataset.del); refreshRoutes(); }
+  else if (b.dataset.get) {
+    const before = new Set(store.list().map(m => String(m.id)));
+    b.disabled = true; b.textContent = "Строю…";
+    native.importUrl(laptopBase() + "/routes/" + b.dataset.get + "/app", (ok, text) => {
+      if (!ok) { b.disabled = false; b.textContent = "Скачать"; showHomeMsg("Не удалось скачать: " + text, true); return; }
+      const fresh = store.list().find(m => !before.has(String(m.id)));
+      if (fresh) { let dl = {}; try { dl = JSON.parse(ls("dl") || "{}"); } catch (e2) { /* пусто */ } dl[b.dataset.get] = fresh.id; ls("dl", JSON.stringify(dl)); }
+      refreshRoutes(); showHomeMsg("Маршрут скачан. Нажмите «Открыть».");
+    });
+  }
 });
 
 function openRoute(id) {
@@ -601,21 +620,11 @@ $("btnLaptop").onclick = () => {
   native.fetchText(base + "/routes", (ok, text) => {
     if (!ok) { $("laptopList").innerHTML = ""; showHomeMsg("Ноутбук не отвечает: " + text + ". Проверьте, что он в той же Wi-Fi и сервер запущен.", true); return; }
     let items = []; try { items = JSON.parse(text); } catch (e) { /* пусто */ }
-    $("laptopList").innerHTML = items.length ? items.map(i => `<div class="item rt"><div class="b"><div class="n">${esc(i.name || "Маршрут")}</div>
-        <div class="m">${esc((i.created || "").replace("T", " ").slice(0, 16))}</div></div>
-        <button class="primary" data-get="${esc(i.id)}">Скачать</button></div>`).join("")
-      : '<div class="hint">На ноутбуке нет сохранённых маршрутов. Постройте маршрут и нажмите «Сохранить маршрут».</div>';
+    S.remote = items; $("laptopList").innerHTML = ""; refreshRoutes();
+    showHomeMsg(items.length ? "На ноутбуке маршрутов: " + items.length + ". Они в списке «Маршруты» выше, у новых кнопка «Скачать»."
+      : "На ноутбуке нет сохранённых маршрутов. Постройте маршрут и нажмите «Сохранить маршрут».", !items.length);
   });
 };
-$("laptopList").addEventListener("click", e => {
-  const b = e.target.closest("button[data-get]"); if (!b) return;
-  b.disabled = true; b.textContent = "Строю…";
-  native.importUrl(laptopBase() + "/routes/" + b.dataset.get + "/app", (ok, text) => {
-    b.disabled = false; b.textContent = "Скачать";
-    if (!ok) { showHomeMsg("Не удалось скачать: " + text, true); return; }
-    refreshRoutes(); showHomeMsg("Маршрут скачан. Он в списке «Маршруты» выше.");
-  });
-});
 $("btnFile").onclick = () => { if (A) A.pickRouteFile(); else $("fileIn").click(); };
 $("fileIn").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
