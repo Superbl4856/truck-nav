@@ -52,6 +52,15 @@ tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
 .epr input{flex:1;min-width:0}
 .dot{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font:700 12px/22px system-ui,sans-serif;text-align:center}
 .dot.a{background:#1f9d55}
+#viaRows{display:flex;flex-direction:column;gap:6px}
+#viaRows:empty{display:none}
+.vr{display:flex;align-items:center;gap:6px;padding:4px 6px;border:1px dashed #b9c2cc;border-radius:8px;background:#ffffff80;cursor:pointer}
+.vr.over{border-style:solid;border-color:var(--accent);background:#fff}
+.vr.drag{opacity:.4}
+.vr .h{flex:none;cursor:grab;color:#7d8a96;font-size:18px;line-height:1;padding:0 2px;user-select:none}
+.vr .t{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vr .x{flex:none;border:0;background:transparent;color:#7d8a96;font-size:16px;cursor:pointer;padding:2px 6px}
+.vr .dot{background:#6b7785}
 button.ib{padding:6px 9px;display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1}
 button.ib svg{width:18px;height:18px;display:block}
 #sugg{margin-top:6px}
@@ -73,7 +82,7 @@ button.ib svg{width:18px;height:18px;display:block}
 <div class="app">
 <aside>
   <h1>Truck Nav</h1>
-  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Маркеры можно перетаскивать, правый клик по маркеру удаляет его.</p>
+  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Промежуточные точки появляются отдельными строками: их можно перетаскивать за ⋮⋮, чтобы поменять порядок, и удалять крестиком. Маркеры на карте тоже можно двигать.</p>
 
   <div class="card">
     <h2>Маршрут</h2>
@@ -81,7 +90,8 @@ button.ib svg{width:18px;height:18px;display:block}
       <div class="eps">
         <div class="epr"><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off">
           <button id="loc" class="sec ib" type="button" title="Моё местоположение" aria-label="Моё местоположение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div>
-        <div class="epr"><span class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
+        <div id="viaRows"></div>
+        <div class="epr"><span id="dotTo" class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
       </div>
       <button id="swap" class="sec ib" type="button" title="Поменять местами" aria-label="Поменять местами">⇅</button>
     </div>
@@ -321,12 +331,36 @@ function setField(id, m) {
   if (document.activeElement === el) return;
   el.value = m ? (m._label || coordText(m.getLatLng())) : "";
 }
+function renderVia() {
+  const box = $("viaRows"), n = markers.length;
+  $("dotTo").textContent = String.fromCharCode(65 + (n > 1 ? n - 1 : 1) % 26);
+  box.innerHTML = markers.slice(1, -1).map((m, k) => `<div class="vr" draggable="true" data-k="${k + 1}">
+      <span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot">${String.fromCharCode(65 + (k + 1) % 26)}</span>
+      <span class="t">${esc(m._label || coordText(m.getLatLng()))}</span>
+      <button class="x" type="button" data-del="${k + 1}" title="Удалить точку" aria-label="Удалить точку">✕</button></div>`).join("");
+}
+(function () {
+  const box = $("viaRows"); let from = null;
+  box.addEventListener("dragstart", e => { const r = e.target.closest(".vr"); if (!r) return; from = +r.dataset.k; r.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(from)); });
+  box.addEventListener("dragend", () => { from = null; renderVia(); });
+  box.addEventListener("dragover", e => { const r = e.target.closest(".vr"); if (!r || from == null) return; e.preventDefault(); box.querySelectorAll(".over").forEach(x => x.classList.remove("over")); r.classList.add("over"); });
+  box.addEventListener("drop", e => {
+    const r = e.target.closest(".vr"); if (!r || from == null) return; e.preventDefault();
+    const to = +r.dataset.k, [m] = markers.splice(from, 1); markers.splice(to, 0, m); from = null;
+    refreshIcons(); clearRoute(); syncLabels();
+  });
+  box.addEventListener("click", e => {
+    const d = e.target.closest("button[data-del]");
+    if (d) { const k = +d.dataset.del, [m] = markers.splice(k, 1); map.removeLayer(m); refreshIcons(); clearRoute(); syncLabels(); return; }
+    const r = e.target.closest(".vr"); if (r && markers[+r.dataset.k]) map.panTo(markers[+r.dataset.k].getLatLng());
+  });
+})();
 function syncLabels(noReverse) {
   const a = markers[0] || null, b = markers.length > 1 ? markers[markers.length - 1] : tmpB;
   setField("from", a); setField("to", b);
-  if (!noReverse) [a, b].forEach(m => { if (m && m._label == null) reverseLabel(m); });
-  const via = Math.max(0, markers.length - 2);
-  $("viaInfo").textContent = via ? "Промежуточных точек на карте: " + via : "";
+  if (!noReverse) [a, b].concat(markers.slice(1, -1)).forEach(m => { if (m && m._label == null) reverseLabel(m); });
+  $("viaInfo").textContent = "";
+  renderVia();
 }
 function fitAll() {
   const pts = markers.map(m => m.getLatLng()); if (tmpB) pts.push(tmpB.getLatLng());
