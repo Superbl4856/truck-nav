@@ -24,8 +24,13 @@ echo [2/4] Копирую новые файлы (ваши данные и кар
 robocopy "%TEMP%\truck-nav-x\truck-nav-main" "C:\truck-nav" /E /XD data valhalla_data map saved .git >nul
 if errorlevel 8 goto err
 echo [3/4] Готовлю данные о запретных дорогах (несколько минут, не закрывайте окно)...
-if exist C:\truck-nav\data\weigh.json (
-  echo Данные о запретных дорогах и весах уже есть, пропускаю.
+if exist C:\truck-nav\data\restricted_geo.json (
+  if exist C:\truck-nav\data\weigh.json (
+    echo Данные уже есть, пропускаю.
+  ) else (
+    echo Ищу весы на карте, это быстро...
+    docker compose run --rm extract-weigh || goto err
+  )
 ) else (
   docker compose run --rm extract || goto err
 )

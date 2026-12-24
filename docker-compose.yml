@@ -47,6 +47,15 @@ services:
       - .:/work
     command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json --restrictions data/restricted_ways.json --geometry data/restricted_geo.json --weigh data/weigh.json"
 
+  extract-weigh:
+    # Быстро: только весы из карты (запуск: docker compose run --rm extract-weigh)
+    image: python:3.12-slim
+    profiles: ["tools"]
+    working_dir: /work
+    volumes:
+      - .:/work
+    command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf --weigh data/weigh.json"
+
   tiles:
     # Одноразовая задача: оффлайн-карта Польши для приложения (запуск: docker compose run --rm tiles).
     # Занимает 15-40 минут, скачивает вспомогательные данные, результат ~1 ГБ в папке map/

@@ -208,7 +208,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pbf")
-    ap.add_argument("out")
+    ap.add_argument("out", nargs="?", default=None)
     ap.add_argument("--restrictions", metavar="OUT",
                     help="заодно сохранить ограничения для грузовиков (hgv=no, maxweight, "
                          "maxheight...) в этот файл")
@@ -220,6 +220,15 @@ def main() -> int:
     ap.add_argument("--assume-motorways-toll", action="store_true",
                     help="считать платными все motorway/S без явного toll:hgv=no")
     args = ap.parse_args()
+    if args.weigh and not args.out and not args.restrictions and not args.geometry:
+        # быстрый режим: только весы (один проход, без пересчёта платных и запретных дорог)
+        wb = collect_weighbridges(args.pbf)
+        with open(args.weigh, "w", encoding="utf-8") as f:
+            json.dump(wb, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"Весы из OSM: {len(wb)}. Сохранено: {args.weigh}")
+        return 0
+    if not args.out:
+        ap.error("нужен файл out")
 
     restr: Optional[dict] = {} if args.restrictions else None
     refs: Optional[dict] = {} if (args.geometry and args.restrictions) else None
