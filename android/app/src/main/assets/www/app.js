@@ -704,7 +704,8 @@ function renderCorrMarkers() {
     pts.forEach(p => {
       const d = document.createElement("div");
       d.className = "cpin " + c.kind;
-      d.textContent = c.kind === "watch" ? "ITD" : c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
+      const PFX = {height: "В", width: "Ш", length: "Д", axle: "О"}, UN = {weight: "т", axle: "т"};
+      d.textContent = c.kind === "watch" ? "ITD" : c.kind === "allow" ? "✓" : (c.value != null ? (PFX[c.sign] || "") + c.value + (UN[c.sign] || "") : "X");
       d.addEventListener("click", ev => { ev.stopPropagation(); openSignMenu(c.lat, c.lon, c); });
       S.cmarkers.push(new maplibregl.Marker({element: d}).setLngLat([p[1], p[0]]).addTo(S.map));
     });
@@ -829,7 +830,7 @@ function addRestrLayers() {
   const slots = (kind) => { const o = ["match", ["get", "slot"]]; [-3, -2, -1, 0, 1, 2, 3].forEach(k => o.push(k, ["literal", kind(k)])); o.push(["literal", [0, 0]]); return o; };
   m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 12, filter: ["==", ["geometry-type"], "Point"],
     layout: {"icon-image": ["concat", "bd|", ["match", ["get", "kind"], "forbidden", "e5484d", "weigh", "7a4cd6", "f08a24"], "|", ["to-string", ["get", "label"]]], "icon-size": 1.1,
-             "icon-allow-overlap": false, "icon-padding": 0, "icon-ignore-placement": false,
+             "icon-allow-overlap": false, "icon-padding": ["interpolate", ["linear"], ["zoom"], 12, 70, 13, 40, 14, 14, 15, 2], "icon-ignore-placement": false,
              "icon-offset": slots(k => [k * 17.5, 0])}}, before);
 }
 function ensureBadgeImages() {  // знак как на дороге: белая середина, цветная каёмка и цифры, размер по тексту
