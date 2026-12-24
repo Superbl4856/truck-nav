@@ -73,7 +73,7 @@ button.ib svg{width:18px;height:18px;display:block}
 <div class="app">
 <aside>
   <h1>Truck Nav</h1>
-  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Маркеры можно перетаскивать.</p>
+  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Маркеры можно перетаскивать, правый клик по маркеру удаляет его.</p>
 
   <div class="card">
     <h2>Маршрут</h2>
@@ -248,7 +248,7 @@ let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLaye
 
 function icon(i, n) {
   const cls = i === 0 ? "a" : (i === n - 1 && n > 1 ? "b" : "");
-  const txt = i === 0 ? "A" : (i === n - 1 && n > 1 ? "B" : i);
+  const txt = String.fromCharCode(65 + i % 26);  // A, B, C, D… последняя точка всегда следующая буква
   return L.divIcon({className: "", html: `<div class="pt ${cls}">${txt}</div>`, iconSize: [24, 24], iconAnchor: [12, 12]});
 }
 function refreshIcons() { markers.forEach((m, i) => m.setIcon(icon(i, markers.length))); }
@@ -257,6 +257,10 @@ function addPoint(latlng, label) {
   const m = L.marker(latlng, {draggable: true}).addTo(map);
   m._label = label || null;
   m.on("dragend", () => { m._label = null; clearRoute(); syncLabels(); });
+  m.on("contextmenu", () => {  // правый клик (долгое нажатие) по точке: удалить именно её
+    const k = markers.indexOf(m); if (k < 0) return;
+    map.removeLayer(m); markers.splice(k, 1); refreshIcons(); clearRoute(); syncLabels();
+  });
   markers.push(m);
   flushPending();
   refreshIcons();
