@@ -1,0 +1,696 @@
+{
+"source": "etoll.gov.pl: Lista nowych odcinków dróg płatnych w e-TOLL od 1.02.2026 r. (rozporządzenie RM z 8.01.2026, Dz.U. 2026 poz. 33)",
+"effective": "2026-02-01",
+"sections": [
+{
+"road": "A2",
+"from": "Węzeł Groszki",
+"to": "Węzeł Siedlce Zachód",
+"m": 19803
+},
+{
+"road": "A2",
+"from": "Węzeł Siedlce Zachód",
+"to": "Węzeł Siedlce Południe",
+"m": 9746
+},
+{
+"road": "A2",
+"from": "Węzeł Kałuszyn",
+"to": "Węzeł Groszki",
+"m": 8771
+},
+{
+"road": "S1",
+"from": "Węzeł Żywiec Browar",
+"to": "Węgierska Górka (połączenie z drogą powiatową nr 1483S)",
+"m": 5237
+},
+{
+"road": "S1",
+"from": "Węzeł Podwarpie",
+"to": "Węzeł Dąbrowa Górnicza Ząbkowice",
+"m": 4397
+},
+{
+"road": "S1",
+"from": "Węzeł Dąbrowa Górnicza Ząbkowice",
+"to": "Węzeł Dąbrowa Górnicza Pogoria",
+"m": 3161
+},
+{
+"road": "S5",
+"from": "Węzeł Nowe Marzy",
+"to": "Węzeł Sartowice",
+"m": 5656
+},
+{
+"road": "S5",
+"from": "Węzeł Świecie Południe",
+"to": "Węzeł Gruczno",
+"m": 3880
+},
+{
+"road": "S5",
+"from": "Węzeł Świecie Północ",
+"to": "Węzeł Świecie Zachód",
+"m": 6860
+},
+{
+"road": "S5",
+"from": "Węzeł Pruszcz",
+"to": "Węzeł Trzeciewiec",
+"m": 8087
+},
+{
+"road": "S5",
+"from": "Węzeł Trzeciewiec",
+"to": "Węzeł Bydgoszcz Północ",
+"m": 6727
+},
+{
+"road": "S5",
+"from": "Węzeł Świecie Zachód",
+"to": "Węzeł Świecie Południe",
+"m": 4550
+},
+{
+"road": "S5",
+"from": "Węzeł Sartowice",
+"to": "Węzeł Świecie Północ",
+"m": 5120
+},
+{
+"road": "S5",
+"from": "Węzeł Gruczno",
+"to": "Węzeł Pruszcz",
+"m": 5885
+},
+{
+"road": "S5",
+"from": "Węzeł Ostróda Południe",
+"to": "Węzeł Ostróda Zachód",
+"m": 7745
+},
+{
+"road": "S6",
+"from": "Węzeł Koszalin Wschód",
+"to": "Węzeł Sianów Zachód",
+"m": 4814
+},
+{
+"road": "S6",
+"from": "Węzeł Sianów Zachód",
+"to": "Węzeł Sianów Wschód",
+"m": 5390
+},
+{
+"road": "S12",
+"from": "Leokadiów (połączenie z drogą krajową nr 12)",
+"to": "Węzeł Puławy Zachód",
+"m": 7426
+},
+{
+"road": "S16",
+"from": "Węzeł Sorkwity",
+"to": "Węzeł Bagienice",
+"m": 6254
+},
+{
+"road": "S16",
+"from": "Węzeł Ełk Północ",
+"to": "Węzeł Ełk Wschód",
+"m": 3910
+},
+{
+"road": "S17",
+"from": "Węzeł Tomaszów Lubelski Północ",
+"to": "Węzeł Tomaszów Lubelski Południe",
+"m": 6636
+},
+{
+"road": "S17",
+"from": "Węzeł Warszawa Wschód",
+"to": "Węzeł Lubelska",
+"m": 3066
+},
+{
+"road": "S52",
+"from": "Węzeł Modlnica",
+"to": "Węzeł Zielonki",
+"m": 3023
+},
+{
+"road": "S52",
+"from": "Węzeł Zielonki",
+"to": "Węzeł Węgrzce",
+"m": 4129
+},
+{
+"road": "S52",
+"from": "Węzeł Węgrzce",
+"to": "Węzeł Batowice",
+"m": 3054
+},
+{
+"road": "S3",
+"from": "Węzeł Kamienna Góra Północ",
+"to": "Węzeł Kamienna Góra Południe",
+"m": 5209
+},
+{
+"road": "S3",
+"from": "Węzeł Kamienna Góra Południe",
+"to": "Węzeł Lubawka",
+"m": 7822
+},
+{
+"road": "S3",
+"from": "Węzeł Świnoujście",
+"to": "Węzeł Świnoujście Terminal LNG",
+"m": 1511
+},
+{
+"road": "S3",
+"from": "Węzeł Świnoujście Terminal LNG",
+"to": "Węzeł Świnoujście Łunowo",
+"m": 3065
+},
+{
+"road": "S3",
+"from": "Węzeł Międzyzdroje",
+"to": "Węzeł Dargobądz",
+"m": 7423
+},
+{
+"road": "S3",
+"from": "Węzeł Świnoujście Łunowo",
+"to": "Węzeł Międzyzdroje",
+"m": 6386
+},
+{
+"road": "S3",
+"from": "Węzeł Bolków",
+"to": "Węzeł Kamienna Góra Północ",
+"m": 17142
+},
+{
+"road": "S7",
+"from": "Węzeł Warszawa Lotnisko",
+"to": "Węzeł Zamienie",
+"m": 2511
+},
+{
+"road": "S7",
+"from": "Węzeł Zamienie",
+"to": "Węzeł Lesznowola",
+"m": 3471
+},
+{
+"road": "S7",
+"from": "Węzeł Lesznowola",
+"to": "Węzeł Antoninów",
+"m": 5628
+},
+{
+"road": "S7",
+"from": "Węzeł Antoninów",
+"to": "Węzeł Złotokłos",
+"m": 4622
+},
+{
+"road": "S7",
+"from": "Węzeł Złotokłos",
+"to": "Węzeł Tarczyn Północ",
+"m": 4816
+},
+{
+"road": "S7",
+"from": "Węzeł Chwaszczyno",
+"to": "Węzeł Miszewo",
+"m": 8391
+},
+{
+"road": "S7",
+"from": "Węzeł Miechów",
+"to": "Węzeł Szczepanowice",
+"m": 6054
+},
+{
+"road": "S7",
+"from": "Węzeł Szczepanowice",
+"to": "Węzeł Widoma",
+"m": 12370
+},
+{
+"road": "S7",
+"from": "Węzeł Książ",
+"to": "Węzeł Miechów",
+"m": 12503
+},
+{
+"road": "S7",
+"from": "Węzeł Wodzisław",
+"to": "Węzeł Książ",
+"m": 9596
+},
+{
+"road": "S7",
+"from": "Tarczyn Północ",
+"to": "Tarczyn Południe",
+"m": 3354
+},
+{
+"road": "S7",
+"from": "Węzeł Łuczyce",
+"to": "Węzeł Raciborowice",
+"m": 4871
+},
+{
+"road": "S7",
+"from": "Węzeł Widoma",
+"to": "Węzeł Łuczyce",
+"m": 6647
+},
+{
+"road": "S11",
+"from": "Węzeł Zegrze Pomorskie",
+"to": "Węzeł Kłanino",
+"m": 20063
+},
+{
+"road": "S11",
+"from": "Węzeł Koszalin Zachód",
+"to": "Węzeł Zegrze Pomorskie",
+"m": 14796
+},
+{
+"road": "S11",
+"from": "Węzeł Kłanino",
+"to": "Węzeł Głodowa",
+"m": 6226
+},
+{
+"road": "S11",
+"from": "Węzeł Głodowa",
+"to": "Węzeł Bobolice",
+"m": 5890
+},
+{
+"road": "S11",
+"from": "Węzeł Bielice",
+"to": "Węzeł Koszalin Zachód",
+"m": 1829
+},
+{
+"road": "S14",
+"from": "Węzeł Łódź Lublinek",
+"to": "Węzeł Łódź Retkinia",
+"m": 3550
+},
+{
+"road": "S14",
+"from": "Węzeł Zgierz Zachód",
+"to": "Węzeł Emilia",
+"m": 7902
+},
+{
+"road": "S14",
+"from": "Węzeł Aleksandrów Łódzki",
+"to": "Węzeł Zgierz Zachód",
+"m": 6897
+},
+{
+"road": "S14",
+"from": "Węzeł Łódź Retkinia",
+"to": "Węzeł Konstantynów Łódzki",
+"m": 4332
+},
+{
+"road": "S14",
+"from": "Węzeł Konstantynów Łódzki",
+"to": "Węzeł Aleksandrów Łódzki",
+"m": 3328
+},
+{
+"road": "S14",
+"from": "Węzeł Pabianice Północ",
+"to": "Węzeł Łódź Lublinek",
+"m": 2074
+},
+{
+"road": "S61",
+"from": "Węzeł Śniadowo",
+"to": "Węzeł Komorowo",
+"m": 14657
+},
+{
+"road": "S61",
+"from": "Węzeł Komorowo",
+"to": "Węzeł Ostrów Mazowiecka Północ",
+"m": 6058
+},
+{
+"road": "S61",
+"from": "Węzeł Ełk Wschód",
+"to": "Węzeł Ełk Południe",
+"m": 10959
+},
+{
+"road": "S61",
+"from": "Węzeł Kalinowo",
+"to": "Węzeł Ełk Wschód",
+"m": 11179
+},
+{
+"road": "S61",
+"from": "Budzisko (granica państwowa)",
+"to": "Węzeł Szypliszki",
+"m": 6994
+},
+{
+"road": "S61",
+"from": "Węzeł Szypliszki",
+"to": "Węzeł Suwałki Północ",
+"m": 16426
+},
+{
+"road": "S61",
+"from": "Węzeł Łomża Zachód",
+"to": "Węzeł Łomża Południe",
+"m": 6382
+},
+{
+"road": "DK8",
+"from": "Augustów (skrzyżowanie z drogą wojewódzką nr 665)",
+"to": "Augustów Borki (skrzyżowanie z drogą krajową nr 16)",
+"m": 1748
+},
+{
+"road": "DK8",
+"from": "Janówka",
+"to": "Węzeł Raczki",
+"m": 7419
+},
+{
+"road": "DK8",
+"from": "Augustów Borki (skrzyżowanie z drogą krajową nr 16)",
+"to": "Janówka",
+"m": 10548
+},
+{
+"road": "DK12",
+"from": "Srock, ul. Stawna (skrzyżowanie z drogą powiatową nr 2932E)",
+"to": "Węzeł Piotrków Trybunalski Północ",
+"m": 9951
+},
+{
+"road": "DK12",
+"from": "Węzeł Tuszyn",
+"to": "Srock, ul. Stawna (skrzyżowanie z drogą powiatową nr 2932E)",
+"m": 2587
+},
+{
+"road": "DK12",
+"from": "Poniatów, ul. Lipowa (skrzyżowanie z drogą powiatową nr 1523E)",
+"to": "Przygłów, ul. Łęczycka (skrzyżowanie z drogą wojewódzką nr 742)",
+"m": 4190
+},
+{
+"road": "DK12",
+"from": "granica m. Piotrków Trybunalski",
+"to": "Poniatów, ul. Lipowa (skrzyżowanie z drogą powiatową nr 1523E)",
+"m": 2422
+},
+{
+"road": "DK12",
+"from": "Przygłów, ul. Łęczycka (skrzyżowanie z drogą wojewódzką nr 742)",
+"to": "Sulejów, ul. Konecka (skrzyżowanie z drogą krajową nr 74)",
+"m": 5048
+},
+{
+"road": "DK50",
+"from": "Guzów (skrzyżowanie z drogą powiatową nr 3835W)",
+"to": "Węzeł Wiskitki Rondo",
+"m": 3951
+},
+{
+"road": "DK50",
+"from": "Mszczonów Północ Rondo (skrzyżowanie z ul. Wschodnią)",
+"to": "Mszczonów Obwodnica 1 (skrzyżowanie z ul. Tarczyńską)",
+"m": 3485
+},
+{
+"road": "DK50",
+"from": "Słabomierz Rondo (skrzyżowanie z ul. Dębową)",
+"to": "Słabomierz Rondo (skrzyżowanie z ul. Żyrardowską)",
+"m": 2972
+},
+{
+"road": "DK50",
+"from": "Węzeł Wiskitki Rondo",
+"to": "Obwodnica Żyrardowa (skrzyżowanie z drogą wojewódzką nr 719)",
+"m": 7405
+},
+{
+"road": "DK50",
+"from": "Mszczonów Obwodnica 1 (skrzyżowanie z ul. Tarczyńską)",
+"to": "Zbiroża (skrzyżowanie ul. Grójecką)",
+"m": 2085
+},
+{
+"road": "DK50",
+"from": "Zbiroża (skrzyżowanie ul. Św. Anny)",
+"to": "Chudolipie (skrzyżowanie z drogą wojewódzką nr 876)",
+"m": 3708
+},
+{
+"road": "DK50",
+"from": "Mszczonów Północ Rondo (skrzyżowanie z ul. Keramzytową)",
+"to": "Mszczonów Północ Rondo (skrzyżowanie z ul. Wschodnią)",
+"m": 743
+},
+{
+"road": "DK50",
+"from": "Słabomierz Rondo (skrzyżowanie z ul. Żyrardowską)",
+"to": "Mszczonów Północ Rondo (skrzyżowanie z ul. Keramzytową)",
+"m": 1583
+},
+{
+"road": "DK50",
+"from": "Zbiroża (skrzyżowanie ul. Grójecką)",
+"to": "Zbiroża (skrzyżowanie ul. Św. Anny)",
+"m": 821
+},
+{
+"road": "DK50",
+"from": "Obwodnica Żyrardowa (skrzyżowanie z drogą wojewódzką nr 719)",
+"to": "Słabomierz Rondo (skrzyżowanie z ul. Dębową)",
+"m": 4918
+},
+{
+"road": "DK50",
+"from": "Góra Kalwaria Marianki",
+"to": "Góra Kalwaria Stadion",
+"m": 1285
+},
+{
+"road": "DK50",
+"from": "Ostrówek (skrzyżowanie z drogą wojewódzką nr 680)",
+"to": "Glinki",
+"m": 405
+},
+{
+"road": "DK50",
+"from": "Sobiekursk (skrzyżowanie z drogą powiatową nr 2725W)",
+"to": "Łukowiec (skrzyżowanie z drogą powiatową nr 2724W)",
+"m": 1310
+},
+{
+"road": "DK50",
+"from": "Łukowiec (skrzyżowanie z drogą powiatową nr 2724W)",
+"to": "Tabor (skrzyżowanie z drogą wojewódzką nr 862)",
+"m": 3504
+},
+{
+"road": "DK50",
+"from": "Góra Kalwaria (skrzyżowanie z ul. Św. Antoniego)",
+"to": "Ostrówek (skrzyżowanie z drogą wojewódzką nr 680)",
+"m": 2005
+},
+{
+"road": "DK50",
+"from": "Sobiekursk (skrzyżowanie z drogą wojewódzką nr 801)",
+"to": "Sobiekursk (skrzyżowanie z drogą powiatową nr 2725W)",
+"m": 836
+},
+{
+"road": "DK50",
+"from": "Góra Kalwaria Stadion",
+"to": "Góra Kalwaria (skrzyżowanie z ul. Św. Antoniego)",
+"m": 1933
+},
+{
+"road": "DK50",
+"from": "Regut (skrzyżowanie ul. Nowowiejska)",
+"to": "Regut (skrzyżowanie z drogą wojewódzką nr 797)",
+"m": 800
+},
+{
+"road": "DK50",
+"from": "Dębówka, ul. Prosta (skrzyżowanie z drogą wojewódzką 683)",
+"to": "Góra Kalwaria Marianki",
+"m": 3350
+},
+{
+"road": "DK50",
+"from": "Glinki",
+"to": "Sobiekursk (skrzyżowanie z drogą wojewódzką nr 801)",
+"m": 2550
+},
+{
+"road": "DK50",
+"from": "Tabor (skrzyżowanie z drogą wojewódzką nr 862)",
+"to": "Regut (skrzyżowanie ul. Nowowiejska)",
+"m": 1826
+},
+{
+"road": "DK91",
+"from": "Kłomnice, ul. Zdrowska (skrzyżowanie z drogą powiatową nr 1070S)",
+"to": "Witowice, ul. Główna (skrzyżowanie z drogą powiatową nr 1034S)",
+"m": 3514
+},
+{
+"road": "DK91",
+"from": "Kamieńsk, ul. Ludowa",
+"to": "Kletnia, ul. Dworcowa (skrzyżowanie z drogą powiatową nr 3931E)",
+"m": 4252
+},
+{
+"road": "DK91",
+"from": "Nowe Rudniki, ul. Stalowa (skrzyżowanie z drogą powiatową nr 1059S)",
+"to": "granica m. Częstochowa",
+"m": 6375
+},
+{
+"road": "DK91",
+"from": "Rozprza, ul. Legionów Polskich (skrzyżowanie z drogą powiatową nr 1515E)",
+"to": "Niechcice, ul. Przedborska (skrzyżowanie z drogą powiatową nr 1514E)",
+"m": 5466
+},
+{
+"road": "DK91",
+"from": "Kletnia, ul. Dworcowa (skrzyżowanie z drogą powiatową nr 3931E)",
+"to": "Blok Dobryszyce, Rondo, ul. Dobryszycka (skrzyżowanie z drogą 3509E)",
+"m": 6333
+},
+{
+"road": "DK91",
+"from": "Radomsko, ul. Gidelska (skrzyżowanie z drogą powiatową nr 784)",
+"to": "Widzów, ul. Żwirki i Wigury",
+"m": 9570
+},
+{
+"road": "DK91",
+"from": "Kamieńsk, ul. Głowackiego (skrzyżowanie z drogą wojewódzką 484)",
+"to": "Kamieńsk, ul. Ludowa",
+"m": 703
+},
+{
+"road": "DK91",
+"from": "Radomsko, ul. Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42)",
+"to": "Radomsko, ul. Brzeźnicka (skrzyżowanie z drogą krajową nr 42)",
+"m": 646
+},
+{
+"road": "DK91",
+"from": "Niechcice, ul. Przedborska (skrzyżowanie z drogą powiatową nr 1514E)",
+"to": "Kamieńsk, ul. Głowackiego (skrzyżowanie z drogą wojewódzką 484)",
+"m": 8938
+},
+{
+"road": "DK91",
+"from": "Widzów, ul. Żwirki i Wigury",
+"to": "Kłomnice, ul. Zdrowska (skrzyżowanie z drogą powiatową nr 1070S)",
+"m": 5812
+},
+{
+"road": "DK91",
+"from": "Radomsko, Rondo, ul. Targowa",
+"to": "Radomsko, ul. Gidelska (skrzyżowanie z drogą powiatową nr 784)",
+"m": 2100
+},
+{
+"road": "DK91",
+"from": "Blok Dobryszyce, Rondo, ul. Dobryszycka (skrzyżowanie z drogą 3509E)",
+"to": "Radomsko, ul. Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42)",
+"m": 4358
+},
+{
+"road": "DK91",
+"from": "Radomsko, ul. Brzeźnicka (skrzyżowanie z drogą krajową nr 42)",
+"to": "Radomsko, Rondo, ul. Targowa",
+"m": 295
+},
+{
+"road": "DK91",
+"from": "Rozprza, Aleja 900-lecia (skrzyżowanie z drogą powiatową nr 1520E)",
+"to": "Rozprza, ul. Legionów Polskich (skrzyżowanie z drogą powiatową nr 1515E)",
+"m": 763
+},
+{
+"road": "DK91",
+"from": "granica m. Piotrków Trybunalski",
+"to": "Rozprza, Aleja 900-lecia (skrzyżowanie z drogą powiatową nr 1520E)",
+"m": 9162
+},
+{
+"road": "DK91",
+"from": "Witowice, ul. Główna (skrzyżowanie z drogą powiatową nr 1034S)",
+"to": "Nowe Rudniki, ul. Stalowa (skrzyżowanie z drogą powiatową nr 1059S)",
+"m": 4958
+},
+{
+"road": "DK91",
+"from": "Koziegłowy, ul. Woźnicka (skrzyżowanie z drogą wojewódzką nr 789)",
+"to": "Winowno, ul. Opolska (skrzyżowanie z drogą powiatową nr 2312S)",
+"m": 7056
+},
+{
+"road": "DK91",
+"from": "Winowno, ul. Opolska (skrzyżowanie z drogą powiatową nr 2312S)",
+"to": "Siewierz, ul. 3 Maja",
+"m": 8196
+},
+{
+"road": "DK91",
+"from": "granica m. Częstochowa",
+"to": "Kolonia Poczesna, ul. Kwiatowa (skrzyżowanie z drogą wojewódzką nr 904)",
+"m": 6224
+},
+{
+"road": "DK91",
+"from": "Siewierz, ul. 3 Maja",
+"to": "Siewierz, ul. Bytomska",
+"m": 1847
+},
+{
+"road": "DK91",
+"from": "Kolonia Poczesna, ul. Kwiatowa (skrzyżowanie z drogą wojewódzką nr 904)",
+"to": "Romanów, ul. Słoneczna",
+"m": 4179
+},
+{
+"road": "DK91",
+"from": "Siewierz, ul. Bytomska",
+"to": "Węzeł Podwarpie",
+"m": 4791
+},
+{
+"road": "DK91",
+"from": "Romanów, ul. Słoneczna",
+"to": "Koziegłowy, ul. Woźnicka (skrzyżowanie z drogą wojewódzką nr 789)",
+"m": 8615
+}
+]
+}

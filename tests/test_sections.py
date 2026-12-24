@@ -1,0 +1,87 @@
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import resolve_toll_sections as rs  # noqa: E402
+
+
+def test_norm_and_anchor():
+    assert rs.norm("Węzeł Łódź Retkinia") == "wezel lodz retkinia"
+    assert rs.parse_anchor("Węzeł Wiskitki Rondo")[0] == ("junction", "Wiskitki")
+    a = rs.parse_anchor("Srock, ul. Stawna (skrzyżowanie z drogą powiatową nr 2932E)")
+    assert ("cross", "2932E") in a and a[-1] == ("place", "Srock")
+    assert ("cross", "12") in rs.parse_anchor("Leokadiów (połączenie z drogą krajową nr 12)")
+    assert ("cross", "484") in rs.parse_anchor("Kamieńsk (skrzyżowanie z drogą wojewódzką 484)")
+    assert rs.parse_anchor("granica m. Częstochowa") == [("place", "Częstochowa")]
+
+
+def test_runs_chain():
+    secs = [{"road": "S1", "from": "B", "to": "C", "m": 2}, {"road": "S1", "from": "A", "to": "B", "m": 1},
+            {"road": "S1", "from": "X", "to": "Y", "m": 5}]
+    runs = rs.build_runs(secs)
+    got = {(r["from"], r["to"], r["m"]) for r in runs}
+    assert got == {("A", "C", 3), ("X", "Y", 5)}
+
+
+def test_official_list_total():
+    d = json.loads((Path(__file__).resolve().parents[1] / "scripts" / "toll_sections_2026_02.json").read_text("utf-8"))
+    assert len(d["sections"]) == 115
+    assert sum(s["m"] for s in d["sections"]) == 645802
+
+
+def _osm():
+    lon = lambda i: 20.0 + 0.01 * i  # шаг ≈ 685 м на широте 52
+    L = []
+    L.append('<?xml version="1.0"?><osm version="0.6">')
+    for i in range(1, 8):  # попутная проезжая часть S99: узлы 1..7
+        tag = ""
+        if i == 2: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Alfa"/>'
+        if i == 6: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Beta"/>'
+        L.append(f'<node id="{i}" lat="52.0" lon="{lon(i)}">{tag}</node>')
+    for i in range(1, 8):  # встречная: узлы 11..17
+        tag = ""
+        if i == 2: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Alfa"/>'
+        if i == 6: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Beta"/>'
+        L.append(f'<node id="{10 + i}" lat="52.0003" lon="{lon(i)}">{tag}</node>')
+    for i in range(1, 6):  # двусторонняя DK77: узлы 21..25 на широте 52.1
+        L.append(f'<node id="{20 + i}" lat="52.1" lon="{lon(i)}"/>')
+    L.append('<node id="31" lat="52.1004" lon="20.01"><tag k="place" v="village"/><tag k="name" v="Dolna"/></node>')
+    L.append('<node id="32" lat="52.1004" lon="20.05"><tag k="place" v="village"/><tag k="name" v="Gorna"/></node>')
+
+    def way(i, nodes, tags):
+        t = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+        return f'<way id="{i}">' + "".join(f'<nd ref="{n}"/>' for n in nodes) + t + "</way>"
+
+    m = {"highway": "motorway", "ref": "S99", "oneway": "yes"}
+    L.append(way(100, [1, 2, 3, 4], m)); L.append(way(101, [4, 5, 6, 7], m))
+    L.append(way(200, [14, 13, 12, 11], m)); L.append(way(201, [17, 16, 15, 14], m))
+    L.append(way(300, [21, 22, 23], {"highway": "primary", "ref": "77"}))
+    L.append(way(301, [23, 24, 25], {"highway": "primary", "ref": "77"}))
+    L.append("</osm>")
+    return "\n".join(L)
+
+
+def test_resolve_on_synthetic_map(tmp_path):
+    osm = tmp_path / "t.osm"; osm.write_text(_osm(), "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740},     # верная длина
+        {"road": "S99", "from": "Węzeł Beta", "to": "Węzeł Gamma", "m": 5000},    # узла нет на карте
+        {"road": "DK77", "from": "Dolna", "to": "Gorna", "m": 2740},              # по населённым пунктам
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 9000},     # длина не сходится
+    ]}), "utf-8")
+    out = tmp_path / "o.json"
+    assert rs.main([str(osm), str(secs), str(out)]) == 0
+    d = json.loads(out.read_text("utf-8"))
+    status = {(r["road"], r["to"], r["official_m"]): r["status"] for r in d["report"]}
+    assert status[("S99", "Węzeł Beta", 2740)] == "ок"   # цепочка не нашлась, отдельный участок нашёлся
+    assert status[("S99", "Węzeł Gamma", 5000)] == "нет"
+    assert status[("DK77", "Gorna", 2740)] == "ок"
+    assert status[("S99", "Węzeł Beta", 9000)] == "проверить"
+    # обе проезжие части S99 и обе половины DK77 окрашены
+    assert {"100", "101", "200", "201"} <= set(d["ways"])
+    assert {"300", "301"} <= set(d["ways"]) and all(d["ways"][k] == "GPG" for k in ("300", "301"))
+    assert d["ways"]["100"] == "AS"
+    assert d["resolved_m"] == 2740 * 2
+    assert d["official_total_m"] == 2740 + 5000 + 2740 + 9000

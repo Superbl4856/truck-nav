@@ -22,7 +22,7 @@ periods:
         euro4:   {AS: 0.75, GPG: 0.60}
         euro5_6: {AS: 0.56, GPG: 0.42}
   - valid_from: "2027-01-01"
-    source: "Obwieszczenie Ministra Infrastruktury; gov.pl (KSS) для >=12 т; для 3,5-12 т — timocom.pl (сверить с etoll.gov.pl)"
+    source: "Obwieszczenie Ministra Infrastruktury z 24.11.2026 (M.P. 2026 poz. 1185); значения сверены с таблицей, которую дал пользователь"
     rates:
       lt12:
         euro0_2: {AS: 0.83, GPG: 0.68}

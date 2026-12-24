@@ -88,3 +88,13 @@ def test_sections_get_shape_and_gap_splits_sections():
 def test_section_without_coords_has_no_shape():
     r = compute_toll([edge(1, 10)], {1: "AS"}, TARIFFS, 40, 6, on_date=D2027)
     assert r["sections"][0]["shape"] is None
+
+
+def test_planned_expansion_warning():
+    from datetime import date
+    from app.toll import compute_toll, load_tariffs
+    t = load_tariffs("api/app/tariffs.yaml")
+    early = compute_toll([], {}, t, 40, 6, on_date=date(2027, 3, 1))
+    late = compute_toll([], {}, t, 40, 6, on_date=date(2027, 3, 16))
+    assert not any("880" in w for w in early["warnings"])
+    assert any("880" in w for w in late["warnings"])

@@ -10,6 +10,7 @@ import yaml
 from .gpx import encode_polyline6
 
 ROAD_CLASS_AS = {"motorway", "trunk"}
+PLANNED_EXPANSION_DATE = date(2027, 3, 16)  # только проект: платным не красим
 CATEGORY_LABELS = {
     "AS": "автострады и скоростные дороги (A, S)",
     "GPG": "главные дороги (GP, G)",
@@ -54,7 +55,7 @@ def vehicle_keys(gvw_t: float, euro_class: int, zero_emission: bool = False):
     return weight_key, euro_key
 
 
-def load_toll_ways(ways_path: str, overrides_path: str | None = None):
+def load_toll_ways(ways_path: str, overrides_path: str | None = None, extra_path: str | None = None):
     """Возвращает ({way_id: 'AS'|'GPG'}, [предупреждения при запуске])."""
     warnings: list[str] = []
     ways: dict[int, str] = {}
@@ -66,6 +67,22 @@ def load_toll_ways(ways_path: str, overrides_path: str | None = None):
         warnings.append(
             f"Файл платных участков {ways_path} не найден: платные дороги определяются "
             "только по метке toll из карты. Запустите scripts/extract_toll_ways.py.")
+    if extra_path and Path(extra_path).is_file():
+        # участки из официального списка e-TOLL (новые с 1.02.2026), найденные scripts/resolve_toll_sections.py
+        ex = json.loads(Path(extra_path).read_text(encoding="utf-8"))
+        for k, v in (ex.get("ways") or {}).items():
+            ways[int(k)] = v
+        if ex.get("resolved_m") is not None and ex.get("official_total_m"):
+            miss = ex["official_total_m"] - ex["resolved_m"]
+            if miss > 0:
+                warnings.append(
+                    f"Новые платные участки с 1 февраля 2026 найдены на карте не полностью: "
+                    f"{ex['resolved_m'] / 1000:.0f} из {ex['official_total_m'] / 1000:.0f} км. "
+                    f"Остальное смотрите в отчёте data/toll_feb2026.json.")
+    else:
+        warnings.append(
+            "Нет файла data/toll_feb2026.json: новые платные участки с 1 февраля 2026 могут быть "
+            "показаны как бесплатные. Запустите update.bat.")
     if overrides_path and Path(overrides_path).is_file():
         ov = json.loads(Path(overrides_path).read_text(encoding="utf-8"))
         for k, v in (ov.get("add") or {}).items():
@@ -86,6 +103,10 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     period, period_warning = pick_period(tariffs, on_date)
     weight_key, euro_key = vehicle_keys(gvw_permitted_t, euro_class, zero_emission)
     warnings: list[str] = [period_warning] if period_warning else []
+    if on_date >= PLANNED_EXPANSION_DATE:
+        warnings.append(
+            "С 16 марта 2027 планируется расширение платной сети примерно на 880 км (проект постановления RD341, "
+            "ещё не принят, список участков не опубликован). Эти дороги здесь не учтены, стоимость может быть неполной.")
 
     result = {
         "currency": tariffs.get("currency", "PLN"),

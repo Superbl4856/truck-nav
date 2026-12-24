@@ -24,6 +24,7 @@ services:
       - VALHALLA_URL=http://valhalla:8002
       - TOLL_WAYS_PATH=/data/toll_ways.json
       - TOLL_OVERRIDES_PATH=/data/toll_overrides.json
+      - TOLL_EXTRA_PATH=/data/toll_feb2026.json
       - RESTRICTED_WAYS_PATH=/data/restricted_ways.json
       - RESTRICTED_GEO_PATH=/data/restricted_geo.json
       - WEIGH_PATH=/data/weigh.json
@@ -55,6 +56,15 @@ services:
     volumes:
       - .:/work
     command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf --weigh data/weigh.json"
+
+  extract-sections:
+    # Новые платные участки с 1.02.2026 из официального списка (запуск: docker compose run --rm extract-sections)
+    image: python:3.12-slim
+    profiles: ["tools"]
+    working_dir: /work
+    volumes:
+      - .:/work
+    command: sh -c "apt-get update -qq && apt-get install -y -qq libexpat1 libbz2-1.0 zlib1g > /dev/null && pip install -q osmium && python scripts/resolve_toll_sections.py valhalla_data/poland-latest.osm.pbf scripts/toll_sections_2026_02.json data/toll_feb2026.json"
 
   tiles:
     # Одноразовая задача: оффлайн-карта Польши для приложения (запуск: docker compose run --rm tiles).

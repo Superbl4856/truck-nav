@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
     app.state.valhalla = ValhallaClient(s["valhalla_url"], http)
     app.state.tariffs = load_tariffs(s["tariffs_path"])
     app.state.toll_ways, app.state.startup_warnings = load_toll_ways(
-        s["toll_ways_path"], s["toll_overrides_path"])
+        s["toll_ways_path"], s["toll_overrides_path"], s["toll_extra_path"])
     app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
     app.state.restricted_geo = load_geometry(s["restricted_geo_path"])
     app.state.weigh = load_weigh(s["weigh_path"])

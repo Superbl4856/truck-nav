@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Находит в карте OSM платные участки из официального списка e-TOLL (новые с 1 февраля 2026).
+
+Список (scripts/toll_sections_2026_02.json) взят у Минфина: дорога, начало, конец, длина в метрах.
+Для каждой цепочки участков скрипт:
+  1. находит начало и конец на карте (узел «Węzeł …», перекрёсток с дорогой по номеру или населённый пункт);
+  2. строит кратчайший путь по дороге с этим номером (в обе стороны);
+  3. сравнивает найденную длину с официальной и записывает дороги, только если длина сошлась.
+То, что не нашлось или не сошлось по длине, попадает в отчёт: такие участки не красятся.
+
+Запуск (в Docker, см. docker-compose.yml, сервис extract-sections):
+    python scripts/resolve_toll_sections.py valhalla_data/poland-latest.osm.pbf \
+        scripts/toll_sections_2026_02.json data/toll_feb2026.json
+"""
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import math
+import re
+import sys
+import unicodedata
+from collections import defaultdict
+
+PLACES = {"city", "town", "village", "hamlet", "suburb", "locality", "neighbourhood", "quarter", "isolated_dwelling"}
+ROAD_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link"}
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", (s or "").casefold().replace("ł", "l"))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def dist_m(a, b) -> float:
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742000 * math.asin(math.sqrt(h))
+
+
+# ---------- разбор текста начала/конца ----------
+CROSS_RE = re.compile(r"(?:skrzyżowanie|połączenie)\s+(?:z\s+)?drogą\s+(?:\w+\s+)?(?:nr\s+)?(\d+[A-Za-z]?)", re.I)
+
+
+def parse_anchor(text: str) -> list[tuple[str, str]]:
+    """Варианты привязки по убыванию надёжности: [('junction', имя), ('cross', номер), ('place', имя)]."""
+    out: list[tuple[str, str]] = []
+    t = text.strip()
+    place = re.split(r"[,(]", t)[0].strip()
+    place = re.sub(r"^(Węzeł|granica m\.|Blok)\s+", "", place, flags=re.I)
+    place = re.sub(r"\s+(Rondo|Obwodnica\s*\d*)$", "", place, flags=re.I).strip()
+    if re.match(r"^Węzeł\s+", t, re.I):
+        out.append(("junction", place))
+    m = CROSS_RE.search(t)
+    if m:
+        out.append(("cross", m.group(1).upper()))
+    if place:
+        out.append(("place", place))
+    return out
+
+
+def build_runs(sections: list[dict]) -> list[dict]:
+    """Склеивает идущие подряд участки одной дороги (конец одного = начало другого) в цепочки."""
+    by_road: dict[str, list[dict]] = defaultdict(list)
+    for s in sections:
+        by_road[s["road"]].append(s)
+    runs = []
+    for road, secs in by_road.items():
+        starts: dict[str, list[dict]] = defaultdict(list)
+        for s in secs:
+            starts[norm(s["from"])].append(s)
+        ends = {norm(s["to"]) for s in secs}
+        used: set[int] = set()
+        heads = [s for s in secs if norm(s["from"]) not in ends] + secs  # остатки (циклы) в конце
+        for h in heads:
+            if id(h) in used:
+                continue
+            chain, cur = [h], h
+            used.add(id(h))
+            while True:
+                nxt = next((x for x in starts.get(norm(cur["to"]), []) if id(x) not in used), None)
+                if not nxt:
+                    break
+                used.add(id(nxt))
+                chain.append(nxt)
+                cur = nxt
+            runs.append({"road": road, "from": chain[0]["from"], "to": chain[-1]["to"],
+                         "m": sum(x["m"] for x in chain), "parts": len(chain), "secs": chain})
+    return runs
+
+
+# ---------- чтение карты ----------
+def road_token(road: str) -> tuple[str, bool]:
+    """('S5', False) для S5/A2; ('50', True) для DK50."""
+    if road.startswith("DK"):
+        return road[2:], True
+    return road, False
+
+
+def read_osm(pbf: str, runs: list[dict]) -> dict:
+    import osmium
+
+    main = {}  # номер на карте -> {'dk': bool, 'ways': []}
+    cross_refs: set[str] = set()
+    place_names: set[str] = set()
+    for r in runs:
+        tok, dk = road_token(r["road"])
+        main[tok] = {"dk": dk, "ways": []}
+        for key in ("from", "to"):
+            for kind, val in parse_anchor(r[key]):
+                if kind == "cross":
+                    cross_refs.add(val)
+                elif kind in ("place", "junction"):
+                    place_names.add(norm(val))
+    cross_nodes: dict[str, set[int]] = defaultdict(set)
+    junctions: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
+    places: dict[str, list[tuple[float, float]]] = defaultdict(list)
+
+    fp = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY).with_locations().with_filter(
+        osmium.filter.KeyFilter("highway", "place"))
+    for o in fp:
+        t = o.tags
+        if o.is_node():
+            if not o.location.valid():
+                continue
+            nm = norm(t.get("name", ""))
+            if t.get("highway") == "motorway_junction" and nm in place_names:
+                junctions[nm].append((o.id, o.location.lat, o.location.lon))
+            elif t.get("place") in PLACES and nm in place_names:
+                places[nm].append((o.location.lat, o.location.lon))
+            continue
+        hw = t.get("highway")
+        ref = t.get("ref")
+        if hw not in ROAD_HW or not ref:
+            continue
+        toks = [x.strip() for x in ref.split(";")]
+        nodes = [(n.ref, n.location.lat, n.location.lon) for n in o.nodes if n.location.valid()]
+        if len(nodes) < 2:
+            continue
+        ow = t.get("oneway")
+        oneway = -1 if ow == "-1" else 1 if ow in ("yes", "1", "true") or (
+            ow is None and (hw.startswith("motorway") or t.get("junction") == "roundabout")) else 0
+        for tok in toks:
+            if tok in main:
+                main[tok]["ways"].append({"id": o.id, "nodes": nodes, "oneway": oneway, "hw": hw})
+            if tok in cross_refs:
+                cross_nodes[tok].update(n[0] for n in nodes)
+    return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places}
+
+
+def build_graph(ways: list[dict]):
+    adj: dict[int, list[tuple[int, float, int]]] = defaultdict(list)
+    pos: dict[int, tuple[float, float]] = {}
+    for w in ways:
+        pts = w["nodes"]
+        for (a, la, lo), (b, lb, lc) in zip(pts, pts[1:]):
+            pos[a], pos[b] = (la, lo), (lb, lc)
+            d = dist_m((la, lo), (lb, lc))
+            if w["oneway"] >= 0:
+                adj[a].append((b, d, w["id"]))
+            if w["oneway"] <= 0:
+                adj[b].append((a, d, w["id"]))
+    return adj, pos
+
+
+def nearest(pos: dict, point, limit_m: float) -> int | None:
+    best, bid = limit_m, None
+    dlat = limit_m / 111000.0
+    for nid, p in pos.items():
+        if abs(p[0] - point[0]) > dlat:
+            continue
+        d = dist_m(p, point)
+        if d < best:
+            best, bid = d, nid
+    return bid
+
+
+def candidates(kind: str, val: str, osm: dict, pos: dict) -> set[int]:
+    if kind == "junction":
+        out = set()
+        for nid, la, lo in osm["junctions"].get(norm(val), []):
+            n = nid if nid in pos else nearest(pos, (la, lo), 1500)
+            if n is not None:
+                out.add(n)
+        return out
+    if kind == "cross":
+        return {n for n in osm["cross"].get(val, set()) if n in pos}
+    out = set()
+    for pt in osm["places"].get(norm(val), []):
+        n = nearest(pos, pt, 3000)
+        if n is not None:
+            out.add(n)
+    return out
+
+
+def shortest(adj, sources: set[int], targets: set[int]):
+    heap = [(0.0, s, None) for s in sources]
+    heapq.heapify(heap)
+    best = {s: 0.0 for s in sources}
+    prev: dict[int, tuple[int, int]] = {}
+    while heap:
+        d, u, _ = heapq.heappop(heap)
+        if d > best.get(u, 1e18):
+            continue
+        if u in targets:
+            ways, cur = [], u
+            while cur in prev:
+                cur, w = prev[cur][0], prev[cur][1]
+                ways.append(w)
+            return d, set(ways)
+        for v, w, wid in adj.get(u, ()):
+            nd = d + w
+            if nd < best.get(v, 1e18):
+                best[v] = nd
+                prev[v] = (u, wid)
+                heapq.heappush(heap, (nd, v, None))
+    return None
+
+
+def tolerance(m: float, kinds: tuple[str, str]) -> float:
+    if "place" in kinds:
+        return max(0.15 * m, 2500.0)
+    return max(0.10 * m, 700.0)
+
+
+def resolve_run(run: dict, osm: dict) -> dict:
+    tok, dk = road_token(run["road"])
+    ways = osm["main"][tok]["ways"]
+    res = {"road": run["road"], "from": run["from"], "to": run["to"], "official_m": run["m"],
+           "parts": run["parts"], "status": "нет", "found_m": None, "ways": set(), "note": ""}
+    if not ways:
+        res["note"] = f"на карте нет дороги с номером {tok}"
+        return res
+    adj, pos = build_graph(ways)
+    cat_ways: set[int] = set()
+    results = []
+    for direction in ("forward", "back"):
+        a_txt, b_txt = (run["from"], run["to"]) if direction == "forward" else (run["to"], run["from"])
+        best = None
+        for ka, va in parse_anchor(a_txt):
+            for kb, vb in parse_anchor(b_txt):
+                src, dst = candidates(ka, va, osm, pos), candidates(kb, vb, osm, pos)
+                if not src or not dst:
+                    continue
+                sp = shortest(adj, src, dst)
+                if not sp:
+                    continue
+                err = abs(sp[0] - run["m"])
+                if best is None or err < best[0]:
+                    best = (err, sp[0], sp[1], (ka, kb))
+        results.append(best)
+        if best and best[0] <= tolerance(run["m"], best[3]):
+            cat_ways |= best[2]
+            if direction == "forward":
+                res["found_m"] = round(best[1])
+                res["status"] = "ок"
+                res["note"] = f"привязка: {best[3][0]} → {best[3][1]}"
+            else:
+                res["note"] = (res["note"] + "; " if res["note"] else "") + "обратное направление найдено"
+        elif direction == "forward":
+            if best:
+                res["found_m"] = round(best[1])
+                res["status"] = "проверить"
+                res["note"] = f"длина не сошлась (официально {run['m']} м), участок не окрашен"
+            else:
+                res["note"] = "начало или конец не найдены на карте"
+    if res["status"] == "ок" and not dk and results[1] is None:
+        res["note"] += "; обратное направление не найдено"
+    res["ways"] = cat_ways
+    return res
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("pbf")
+    ap.add_argument("sections")
+    ap.add_argument("out")
+    args = ap.parse_args(argv)
+    doc = json.load(open(args.sections, encoding="utf-8"))
+    runs = build_runs(doc["sections"])
+    osm = read_osm(args.pbf, runs)
+    ways_out: dict[str, str] = {}
+    report = []
+    ok_m = tot_m = 0
+    todo = []
+    for run in runs:
+        r = resolve_run(run, osm)
+        if r["status"] != "ок" and run["parts"] > 1:  # цепочка не сошлась: пробуем каждый участок отдельно
+            todo += [(x | {"parts": 1}, resolve_run({**x, "parts": 1}, osm)) for x in run["secs"]]
+        else:
+            todo.append((run, r))
+    for run, r in todo:
+        tot_m += run["m"]
+        if r["status"] == "ок":
+            ok_m += run["m"]
+            cat = "GPG" if r["road"].startswith("DK") else "AS"
+            for w in r["ways"]:
+                ways_out[str(w)] = cat
+        report.append({k: v for k, v in r.items() if k != "ways"} | {"ways_count": len(r["ways"])})
+        print(f"{'✔' if r['status'] == 'ок' else '✘'} {r['road']:5} {r['status']:9} "
+              f"офиц. {run['m']:>6} м, найдено {r['found_m'] if r['found_m'] is not None else '—':>6} м  "
+              f"{run['from'][:38]} → {run['to'][:38]}  {r['note']}")
+    print(f"\nОкрашено {ok_m / 1000:.1f} км из {tot_m / 1000:.1f} км официального списка, дорог в OSM: {len(ways_out)}.")
+    bad = [r for r in report if r["status"] != "ок"]
+    if bad:
+        print(f"Не сошлось: {len(bad)} цепочек. Они НЕ окрашены (см. отчёт в {args.out}).")
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump({"source": doc.get("source"), "effective": doc.get("effective"),
+                   "official_total_m": tot_m, "resolved_m": ok_m, "ways": ways_out, "report": report},
+                  f, ensure_ascii=False, separators=(",", ":"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
