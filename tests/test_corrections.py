@@ -177,3 +177,19 @@ def test_segment_correction_path_and_exclude(monkeypatch, tmp_path):
         f.excl.clear()
         c.post("/route", json=BODY)
         assert f.excl[0][1] == [tuple(m) for m in got["mids"]]  # исключены рёбра всего участка
+
+
+def test_watch_kind_and_weigh_points():
+    from app.restrict import restrictions_geojson
+    it = corr.clean({"id": "w", "lat": 52, "lon": 17, "kind": "watch", "sign": "height", "value": 3.0})
+    assert it and it["kind"] == "watch"
+    assert corr.denies([it], Vehicle()) == [] and corr.allows([it]) == []  # на маршруты не влияет
+    assert corr.describe(it) == "контроль ITD"
+    fc = restrictions_geojson({}, {}, Vehicle(), weigh=[
+        {"lat": 52.0, "lon": 17.0, "itd": True, "name": "ITD"}, {"lat": 52.1, "lon": 17.1, "private": True},
+        {"lat": 53.0, "lon": 18.0}])
+    labels = [f["properties"]["label"] for f in fc["features"]]
+    assert labels == ["ITD", "весы"]  # частные весы не показываем
+    box = restrictions_geojson({}, {}, Vehicle(), bbox=(16.5, 51.5, 17.5, 52.5), weigh=[
+        {"lat": 52.0, "lon": 17.0}, {"lat": 53.0, "lon": 18.0}])
+    assert len(box["features"]) == 1

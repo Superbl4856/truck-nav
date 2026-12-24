@@ -467,6 +467,15 @@ function followCamera(f, pos) {
     padding: {top: Math.round(window.innerHeight * 0.32), bottom: 0, left: 0, right: 0}, duration: 900, easing: t => t, essential: true});
 }
 
+function buildWatch(r) {
+  const list = [];
+  corr.active().filter(c => c.kind === "watch").forEach(c => list.push({id: "w" + c.id, lat: c.lat, lon: c.lon, text: "пункт контроля ITD"}));
+  if (S.restr) S.restr.features.forEach((f, i) => {
+    if (f.properties.kind === "weigh") list.push({id: "g" + i, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
+      text: f.properties.label === "ITD" ? "пункт контроля ITD" : "весы, возможно пункт контроля"});
+  });
+  return list.map(w => { const p = project(r, w.lat, w.lon, 0, r.pts.length); return p.d <= 60 ? Object.assign(w, {s: p.s}) : null; }).filter(Boolean);
+}
 function voiceAndHud(n, speedKmh, p, f) {
   const r = n.route, s = n.s;
   const far = speedKmh > 85 ? 2000 : speedKmh > 55 ? 1000 : 500, near = speedKmh > 85 ? 500 : speedKmh > 55 ? 300 : 150;
@@ -486,6 +495,13 @@ function voiceAndHud(n, speedKmh, p, f) {
       say("Через " + distWords(d) + " " + lc(pre));
     }
   }
+  // пункты контроля ITD: ваши метки и весы из OSM
+  if (!n.watch) n.watch = buildWatch(r);
+  n.watch.forEach(w => {
+    const ahead = w.s - s;
+    if (ahead > 0 && ahead <= 400 && !n.said.has(w.id + "b")) { n.said.add(w.id + "a"); n.said.add(w.id + "b"); say("Впереди " + w.text + "."); }
+    else if (ahead > 400 && ahead <= 1500 && !n.said.has(w.id + "a")) { n.said.add(w.id + "a"); say("Через " + distWords(ahead) + " " + w.text + "."); }
+  });
   // зоны: e-TOLL и запреты
   let alert = null;
   const prio = {bad: 3, dest: 2, toll: 1};
@@ -657,6 +673,7 @@ const corr = {
   active() { return this.list().filter(c => !c.deleted); },
   upsert(c) { this.save(this.list().filter(x => x.id !== c.id).concat([c])); },
   text(c) {
+    if (c.kind === "watch") return "Контроль ITD" + (c.note ? " · " + c.note : "");
     if (c.kind === "allow") return "Можно проехать" + (c.note ? " · " + c.note : "");
     return "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") + (c.note ? " · " + c.note : "");
   }
@@ -687,7 +704,7 @@ function renderCorrMarkers() {
     pts.forEach(p => {
       const d = document.createElement("div");
       d.className = "cpin " + c.kind;
-      d.textContent = c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
+      d.textContent = c.kind === "watch" ? "ITD" : c.kind === "allow" ? "✓" : (c.value != null ? String(c.value) : "✕");
       d.addEventListener("click", ev => { ev.stopPropagation(); openSignMenu(c.lat, c.lon, c); });
       S.cmarkers.push(new maplibregl.Marker({element: d}).setLngLat([p[1], p[0]]).addTo(S.map));
     });
@@ -749,7 +766,7 @@ $("smSave").onclick = () => {
     if (!(v > 0 && v <= 100)) { $("smErr").textContent = "Введите число со знака, например 3.9."; $("smErr").hidden = false; return; }
   }
   d.value = d.kind === "deny" ? v : null;
-  if (d.kind === "allow") { d.sign = "other"; ["lat2", "lon2", "path", "mids"].forEach(k => delete d[k]); }
+  if (d.kind !== "deny") { d.sign = "other"; ["lat2", "lon2", "path", "mids"].forEach(k => delete d[k]); }
   d.note = $("smNote").value.trim().slice(0, 100);
   d.updated = Date.now(); d.deleted = false;
   if (d.endChanged) { delete d.path; delete d.mids; delete d.endChanged; }
@@ -811,7 +828,7 @@ function addRestrLayers() {
   ensureBadgeImages();
   const slots = (kind) => { const o = ["match", ["get", "slot"]]; [-3, -2, -1, 0, 1, 2, 3].forEach(k => o.push(k, ["literal", kind(k)])); o.push(["literal", [0, 0]]); return o; };
   m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 12, filter: ["==", ["geometry-type"], "Point"],
-    layout: {"icon-image": ["match", ["get", "kind"], "forbidden", "rb-red", "rb-orange"], "icon-size": 0.6,
+    layout: {"icon-image": ["match", ["get", "kind"], "forbidden", "rb-red", "weigh", "rb-purple", "rb-orange"], "icon-size": 0.6,
              "icon-allow-overlap": false, "icon-padding": 0, "icon-ignore-placement": false,
              "icon-offset": slots(k => [k * 21.7, 0]),
              "text-field": ["step", ["zoom"], "", 13, ["get", "label"]], "text-font": ["Noto Sans Bold"], "text-size": 10,
@@ -819,7 +836,7 @@ function addRestrLayers() {
     paint: {"text-color": "#fff"}}, before);
 }
 function ensureBadgeImages() {
-  [["rb-red", "#e5484d"], ["rb-orange", "#f08a24"]].forEach(([name, color]) => {
+  [["rb-red", "#e5484d"], ["rb-orange", "#f08a24"], ["rb-purple", "#7a4cd6"]].forEach(([name, color]) => {
     if (S.map.hasImage(name)) return;
     const c = document.createElement("canvas"); c.width = c.height = 40;
     const g = c.getContext("2d");

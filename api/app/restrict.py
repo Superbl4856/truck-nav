@@ -147,8 +147,19 @@ def _chains(ways: list[list]) -> list[list]:
     return out
 
 
+def load_weigh(path: str) -> list[dict]:
+    p = Path(path)
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
 def restrictions_geojson(restrictions: dict[int, dict], geo: dict[int, list], v,
-                         bbox: Optional[tuple] = None) -> dict:
+                         bbox: Optional[tuple] = None, weigh: Optional[list] = None) -> dict:
     """GeoJSON для карты: линии запретных дорог (красные/оранжевые) и значки в начале и конце каждой.
     bbox = (запад, юг, восток, север) в градусах; None — вся Польша."""
     groups: dict[tuple, list[list]] = {}
@@ -173,4 +184,11 @@ def restrictions_geojson(restrictions: dict[int, dict], geo: dict[int, list], v,
             for role, pt in (("start", chain[0]), ("end", chain[-1])):
                 feats.append({"type": "Feature", "properties": {**props, "role": role}, "geometry": {
                     "type": "Point", "coordinates": [pt[1], pt[0]]}})
+    for w in weigh or []:
+        if w.get("private"):
+            continue
+        if bbox and not (bbox[1] <= w["lat"] <= bbox[3] and bbox[0] <= w["lon"] <= bbox[2]):
+            continue
+        feats.append({"type": "Feature", "properties": {
+            "kind": "weigh", "label": "ITD" if w.get("itd") else "весы", "name": w.get("name", "")}, "geometry": {"type": "Point", "coordinates": [w["lon"], w["lat"]]}})
     return {"type": "FeatureCollection", "features": feats}

@@ -194,7 +194,7 @@ async function loadRestr() {
     if (cells.some(c => taken.has(c))) return;
     cells.forEach(c => taken.add(c));
     const html = '<div style="display:flex;gap:2px;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
-      '<div style="background:' + (p.kind === "forbidden" ? "#e5484d" : "#f08a24") +
+      '<div style="background:' + (p.kind === "forbidden" ? "#e5484d" : p.kind === "weigh" ? "#7a4cd6" : "#f08a24") +
       ';color:#fff;border:2px solid #fff;border-radius:11px;font:700 11px sans-serif;padding:0 6px;line-height:18px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
     L.marker(gr.ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html}), interactive: false}).addTo(restrLayer);
   });
@@ -211,11 +211,11 @@ async function loadCorrections() {
   let items = [];
   try { items = await (await fetch("/corrections")).json(); } catch (e) { return; }
   items.forEach(c => {
-    const deny = c.kind === "deny";
-    const txt = deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
-    const short = deny ? (c.value != null ? c.value + (SIGN_UNIT[c.sign] === "т" ? "т" : "") : "X") : "✓";
+    const deny = c.kind === "deny", watch = c.kind === "watch";
+    const txt = watch ? "Контроль ITD" : deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
+    const short = watch ? "ITD" : deny ? (c.value != null ? c.value + (SIGN_UNIT[c.sign] === "т" ? "т" : "") : "X") : "✓";
     const pin = ll => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html: '<div style="transform:translate(-50%,-50%);background:' +
-      (deny ? "#e5484d" : "#1f9d55") + ';color:#fff;border:2px solid #fff;border-radius:12px;font:700 12px sans-serif;padding:0 7px;line-height:20px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + short + "</div>"})});
+      (watch ? "#7a4cd6" : deny ? "#e5484d" : "#1f9d55") + ';color:#fff;border:2px solid #fff;border-radius:12px;font:700 12px sans-serif;padding:0 7px;line-height:20px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + short + "</div>"})});
     const m = pin([c.lat, c.lon]);
     const box = document.createElement("div");
     box.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";

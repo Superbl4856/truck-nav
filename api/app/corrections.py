@@ -52,7 +52,7 @@ def clean(item: dict) -> Optional[dict]:
         lat, lon = float(item["lat"]), float(item["lon"])
         kind = item.get("kind")
         sign = item.get("sign") or "other"
-        if not cid or kind not in ("deny", "allow") or sign not in SIGNS:
+        if not cid or kind not in ("deny", "allow", "watch") or sign not in SIGNS:
             return None
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return None
@@ -175,6 +175,8 @@ async def fill_paths(items: list[dict], valhalla) -> None:
 
 
 def describe(c: dict) -> str:
+    if c["kind"] == "watch":
+        return "контроль ITD" + (f" ({c['note']})" if c.get("note") else "")
     if c["kind"] == "allow":
         return "можно проехать" + (f" ({c['note']})" if c.get("note") else "")
     name = SIGN_RU.get(c["sign"], "знак")

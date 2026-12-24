@@ -106,6 +106,36 @@ def restriction_of(tags) -> Optional[dict]:
     return r or None
 
 
+def collect_weighbridges(pbf_path: str) -> list[dict]:
+    """Весы из OSM (amenity=weighbridge): точки и (по первому узлу) контуры. Часть из них частные."""
+    import osmium
+
+    found, way_node = [], {}
+    fp = osmium.FileProcessor(pbf_path, osmium.osm.NODE | osmium.osm.WAY).with_filter(
+        osmium.filter.TagFilter(("amenity", "weighbridge")))
+    for o in fp:
+        t = o.tags
+        info = {"name": (t.get("name") or t.get("operator") or "")[:60],
+                "private": t.get("access") in ("private", "no", "customers"),
+                "itd": any(k in (t.get("operator", "") + " " + t.get("name", "")).lower()
+                           for k in ("itd", "inspekcja transportu drogowego"))}
+        if o.is_node():
+            if o.location.valid():
+                found.append({**info, "lat": round(o.location.lat, 5), "lon": round(o.location.lon, 5)})
+        elif o.is_way() and len(o.nodes):
+            way_node[o.id] = (o.nodes[0].ref, info)
+    if way_node:
+        need = {n for n, _ in way_node.values()}
+        pos = {}
+        for n in osmium.FileProcessor(pbf_path, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(list(need))):
+            if n.id in need and n.location.valid():
+                pos[n.id] = (round(n.location.lat, 5), round(n.location.lon, 5))
+        for nid, info in way_node.values():
+            if nid in pos:
+                found.append({**info, "lat": pos[nid][0], "lon": pos[nid][1]})
+    return found
+
+
 NON_ROAD = {"track", "path", "footway", "cycleway", "steps", "pedestrian", "bridleway", "corridor",
             "construction", "proposed", "raceway", "bus_guideway", "platform", "elevator"}
 
@@ -184,6 +214,7 @@ def main() -> int:
                          "maxheight...) в этот файл")
     ap.add_argument("--geometry", metavar="OUT",
                     help="сохранить геометрию запретных дорог (для показа на карте), нужен --restrictions")
+    ap.add_argument("--weigh", metavar="OUT", help="сохранить весы (amenity=weighbridge) для показа на карте")
     ap.add_argument("--include-links", action="store_true",
                     help="считать платными съезды/развязки (*_link)")
     ap.add_argument("--assume-motorways-toll", action="store_true",
@@ -203,6 +234,11 @@ def main() -> int:
         with open(args.geometry, "w", encoding="utf-8") as f:
             json.dump({"ways": geo}, f, separators=(",", ":"))
         print(f"Геометрия запретных дорог: {len(geo)}. Сохранено: {args.geometry}")
+    if args.weigh:
+        wb = collect_weighbridges(args.pbf)
+        with open(args.weigh, "w", encoding="utf-8") as f:
+            json.dump(wb, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"Весы из OSM: {len(wb)}. Сохранено: {args.weigh}")
     counts = Counter(ways.values())
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"generated_from": args.pbf, "counts": dict(counts), "ways": ways},

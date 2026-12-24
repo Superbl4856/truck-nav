@@ -20,7 +20,7 @@ from . import corrections as corr
 from .gpx import build_gpx, decode_polyline6, encode_polyline6
 from .corrections import near_any
 from .restrict import (check_way, load_geometry, load_restrictions, restricted_sections,
-                       restrictions_geojson)
+                       restrictions_geojson, load_weigh)
 from . import saved
 from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .toll import compute_toll, load_toll_ways, load_tariffs
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
         s["toll_ways_path"], s["toll_overrides_path"])
     app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
     app.state.restricted_geo = load_geometry(s["restricted_geo_path"])
+    app.state.weigh = load_weigh(s["weigh_path"])
     app.state.startup_warnings += r_warn
     app.state.corrections_path = s["corrections_path"]
     yield
@@ -452,7 +453,7 @@ async def map_restrictions(request: Request, weight_t: float = 40, height_m: flo
             raise ValueError
     except (ValueError, TypeError):
         raise HTTPException(400, "Неверные параметры")
-    return restrictions_geojson(st.restrictions, st.restricted_geo, v, box)
+    return restrictions_geojson(st.restrictions, st.restricted_geo, v, box, st.weigh)
 
 
 @app.get("/map/info")

@@ -86,3 +86,4 @@ button.round{width:56px;height:56px;border-radius:50%;padding:0;font-size:22px;b
 #pickHint{position:fixed;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));z-index:45;background:#f5a524;color:#1b1b1b;font-weight:700;padding:12px 14px;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
 #pickHint[hidden]{display:none}
 #smSeg[hidden]{display:none}
+.cpin.watch{background:#7a4cd6}
