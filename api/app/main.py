@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import re
 import json
 from datetime import date, datetime
 
@@ -401,7 +402,7 @@ async def routes_gpx(route_id: str, request: Request, maneuvers: bool = False):
     if not item:
         raise HTTPException(404, "Маршрут не найден")
     req = RouteRequest.model_validate(item["request"])
-    return await gpx_response(req, request, item["name"], maneuvers, f"{item['name']}.gpx")
+    return await gpx_response(req, request, item["name"], maneuvers, re.sub(r'[\\/:*?"<>|\r\n]+', " ", item["name"]).strip()[:80] + ".gpx")
 
 
 @app.get("/routes/{route_id}/app")

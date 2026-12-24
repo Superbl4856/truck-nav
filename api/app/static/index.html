@@ -564,7 +564,8 @@ $("saved").onclick = async e => {
     setMsg("Готовлю GPX…");
     const r = await fetch("/routes/" + b.dataset.gpx + "/gpx" + q);
     if (!r.ok) { setMsg(await errorText(r), "err"); return; }
-    saveBlob(await r.blob(), "route.gpx"); setMsg("");
+    const it = (window.savedItems || []).find(x => x.id === b.dataset.gpx);
+    saveBlob(await r.blob(), fname(it && it.name, ".gpx")); setMsg("");
   } else if (b.dataset.del) {
     await fetch("/routes/" + b.dataset.del, {method: "DELETE"}); loadSaved();
   }
@@ -578,6 +579,16 @@ $("save").onclick = async () => {
   if (!r.ok) { setMsg(await errorText(r), "err"); return; }
   $("saveName").value = ""; setMsg("Сохранено: " + name); loadSaved();
 };
+function fname(base, ext) {  // имя файла из названия маршрута, без запрещённых в Windows символов
+  const s = String(base || "").replace(/→/g, "-").replace(/[\\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return (s || "route") + ext;
+}
+function curName() {  // название текущего маршрута: из поля «Название», иначе «Откуда - Куда»
+  const n = $("saveName").value.trim(); if (n) return n;
+  if (markers.length > 1 && markers[0]._label && markers[markers.length - 1]._label)
+    return markers[0]._label.split(",")[0] + " - " + markers[markers.length - 1]._label.split(",")[0];
+  return "";
+}
 function saveBlob(blob, fname) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -594,7 +605,7 @@ async function downloadAppFile() {
       ? markers[0]._label.split(",")[0] + " → " + markers[markers.length - 1]._label.split(",")[0] : "";
     const r = await fetch("/route/app?name=" + encodeURIComponent(name), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
     if (!r.ok) { setMsg(await errorText(r), "err"); return; }
-    saveBlob(await r.blob(), "route.truckroute.json"); setMsg("");
+    saveBlob(await r.blob(), fname(curName(), ".truckroute.json")); setMsg("");
   } catch (e) { setMsg("Ошибка: " + e.message, "err"); }
 }
 async function downloadGpx() {
@@ -603,7 +614,7 @@ async function downloadGpx() {
   try {
     const r = await fetch("/route/gpx" + q, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(lastBody)});
     if (!r.ok) { setMsg(await errorText(r), "err"); return; }
-    saveBlob(await r.blob(), "route.gpx");
+    saveBlob(await r.blob(), fname(curName(), ".gpx"));
   } catch (e) { setMsg("Не удалось скачать файл: " + e.message, "err"); }
 }
 </script>
