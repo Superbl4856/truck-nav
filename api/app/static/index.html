@@ -165,17 +165,39 @@ L.control.layers(bases, {"Запретные дороги (для моих га�
 async function loadRestr() {
   if (!map.hasLayer(restrLayer)) return;
   restrLayer.clearLayers();
-  if (map.getZoom() < 10) return;
+  if (map.getZoom() < 11) return;
   const b = map.getBounds();
   const q = ["weight_t", "height_m", "width_m", "length_m", "axle_load_t"].map(k => k + "=" + encodeURIComponent($(k).value)).join("&")
     + "&bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
   let g; try { const r = await fetch("/map/restrictions?" + q); if (!r.ok) return; g = await r.json(); } catch (e) { return; }
-  L.geoJSON(g, {
-    style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9}),
-    pointToLayer: (f, ll) => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [34, 22],
-      html: '<div style="background:' + (f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24") +
-        ';color:#fff;border:2px solid #fff;border-radius:11px;font:700 11px sans-serif;text-align:center;line-height:18px;box-shadow:0 1px 4px #0006">' + f.properties.label + "</div>"})})
+  L.geoJSON({type: "FeatureCollection", features: g.features.filter(f => f.geometry.type === "LineString")}, {
+    style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9})
   }).addTo(restrLayer);
+  // значки: одинаковые места собираем в один ряд, а соседние значки на экране не показываем вместе
+  const at = {};
+  g.features.filter(f => f.geometry.type === "Point").forEach(f => {
+    const k = f.geometry.coordinates.map(x => x.toFixed(5)).join(",");
+    (at[k] = at[k] || []).push(f);
+  });
+  const taken = new Set();
+  const groups = Object.values(at).map(list => {
+    const seen = new Set(), pills = [];
+    list.forEach(f => { const id = f.properties.kind + f.properties.label; if (!seen.has(id)) { seen.add(id); pills.push(f.properties); } });
+    return {ll: [list[0].geometry.coordinates[1], list[0].geometry.coordinates[0]], pills};
+  });
+  groups.sort((x, y) => y.pills.length - x.pills.length);
+  groups.forEach(gr => {
+    const pt = map.latLngToContainerPoint(gr.ll);
+    const wpx = gr.pills.reduce((a, p) => a + 20 + 7 * String(p.label).length, 0);
+    const cx = Math.floor((pt.x - wpx / 2) / 22), cy = Math.floor(pt.y / 24);
+    const cells = []; for (let i = 0; i <= Math.ceil(wpx / 22); i++) cells.push((cx + i) + "," + cy);
+    if (cells.some(c => taken.has(c))) return;
+    cells.forEach(c => taken.add(c));
+    const html = '<div style="display:flex;gap:2px;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
+      '<div style="background:' + (p.kind === "forbidden" ? "#e5484d" : "#f08a24") +
+      ';color:#fff;border:2px solid #fff;border-radius:11px;font:700 11px sans-serif;padding:0 6px;line-height:18px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
+    L.marker(gr.ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html}), interactive: false}).addTo(restrLayer);
+  });
 }
 map.on("overlayadd", loadRestr); map.on("moveend", loadRestr);
 map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.name); } catch (err) {} });
@@ -191,7 +213,10 @@ async function loadCorrections() {
   items.forEach(c => {
     const deny = c.kind === "deny";
     const txt = deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
-    const m = L.circleMarker([c.lat, c.lon], {radius: 9, color: "#fff", weight: 2, fillColor: deny ? "#e5484d" : "#1f9d55", fillOpacity: 1});
+    const short = deny ? (c.value != null ? c.value + (SIGN_UNIT[c.sign] === "т" ? "т" : "") : "X") : "✓";
+    const pin = ll => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html: '<div style="transform:translate(-50%,-50%);background:' +
+      (deny ? "#e5484d" : "#1f9d55") + ';color:#fff;border:2px solid #fff;border-radius:12px;font:700 12px sans-serif;padding:0 7px;line-height:20px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + short + "</div>"})});
+    const m = pin([c.lat, c.lon]);
     const box = document.createElement("div");
     box.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
     const b = document.createElement("button"); b.textContent = "Удалить отметку";
@@ -200,7 +225,7 @@ async function loadCorrections() {
     m.bindPopup(box); m.addTo(corrLayer);
     if (c.lat2 != null) {
       L.polyline(c.path || [[c.lat, c.lon], [c.lat2, c.lon2]], {color: "#e5484d", weight: 6, opacity: .9}).bindPopup(box.cloneNode(true)).addTo(corrLayer);
-      L.circleMarker([c.lat2, c.lon2], {radius: 9, color: "#fff", weight: 2, fillColor: "#e5484d", fillOpacity: 1}).bindPopup(txt).addTo(corrLayer);
+      pin([c.lat2, c.lon2]).bindPopup(txt).addTo(corrLayer);
     }
   });
 }
