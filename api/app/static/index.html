@@ -242,6 +242,7 @@ async function loadCorrections() {
   });
 }
 loadCorrections();
+setInterval(loadCorrections, 10000);
 
 let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLayers = [];
 

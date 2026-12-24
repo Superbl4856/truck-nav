@@ -789,15 +789,22 @@ $("btnSign").onclick = () => {
   if (p) openSignMenu(p.lat, p.lon);
 };
 $("btnCorrSync").onclick = () => {
-  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  const msg = (t, bad) => { $("corrMsg").innerHTML = `<div class="${bad ? "err" : "ok"}">${esc(t)}</div>`; };
+  const btn = $("btnCorrSync");
+  const base = laptopBase(); if (!base) { msg("Введите адрес ноутбука выше (например 192.168.0.17:8080).", true); return; }
   ls("ip", $("ip").value.trim());
+  if (!native) { msg("Синхронизация работает только в приложении.", true); return; }
+  btn.disabled = true; msg("Отправляю отметки на ноутбук…");
+  const done = () => { btn.disabled = false; };
+  const guard = setTimeout(() => { done(); msg("Ноутбук не ответил за 20 секунд. Проверьте, что он включён и Docker запущен.", true); }, 20000);
   native.postText(base + "/corrections/sync", JSON.stringify({items: corr.list()}), (ok, text) => {
-    if (!ok) { showHomeMsg("Не удалось синхронизировать: " + text, true); return; }
-    let remote = []; try { remote = JSON.parse(text); } catch (e) { showHomeMsg("Ноутбук ответил непонятно.", true); return; }
+    clearTimeout(guard); done();
+    if (!ok) { msg("Не удалось синхронизировать: " + text, true); return; }
+    let remote = []; try { remote = JSON.parse(text); } catch (e) { msg("Ноутбук ответил непонятно: " + String(text).slice(0, 120), true); return; }
     const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)
       || ((c.updated || 0) === (m[c.id].updated || 0) && c.path && !m[c.id].path)) m[c.id] = c; });
     corr.save(Object.values(m)); renderCorrMarkers(); renderCorrHome();
-    showHomeMsg("Синхронизировано. Отметок: " + corr.active().length + ". Постройте маршруты на ноутбуке заново, чтобы они учли отметки.");
+    msg("Готово: отправлено " + corr.active().length + " отм. Обновите страницу планировщика на ноутбуке (F5). Маршруты постройте заново.");
   });
 };
 function setupLongPress() {
