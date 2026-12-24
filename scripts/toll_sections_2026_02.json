@@ -692,5 +692,15 @@
 "to": "Koziegłowy, ul. Woźnicka (skrzyżowanie z drogą wojewódzką nr 789)",
 "m": 8615
 }
+],
+"extra_sections": [
+{
+"road": "S5",
+"from": "Węzeł Bydgoszcz Północ",
+"to": "Nagradowice (skrzyżowanie z drogą powiatową nr 2440P)",
+"min_m": 20000,
+"max_m": 250000,
+"note": "Со слов пользователя (постановление: платный участок S5 на юге заканчивается в Nagradowice, перекрёсток с 2440P). В официальном списке новых участков с 1.02.2026 его нет, длина не проверена."
+}
 ]
 }

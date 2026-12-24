@@ -227,7 +227,8 @@ def tolerance(m: float, kinds: tuple[str, str]) -> float:
 def resolve_run(run: dict, osm: dict) -> dict:
     tok, dk = road_token(run["road"])
     ways = osm["main"][tok]["ways"]
-    res = {"road": run["road"], "from": run["from"], "to": run["to"], "official_m": run["m"],
+    unchecked = run.get("m") is None
+    res = {"road": run["road"], "from": run["from"], "to": run["to"], "official_m": run["m"], "unchecked": unchecked,
            "parts": run["parts"], "status": "нет", "found_m": None, "ways": set(), "note": ""}
     if not ways:
         res["note"] = f"на карте нет дороги с номером {tok}"
@@ -246,15 +247,15 @@ def resolve_run(run: dict, osm: dict) -> dict:
                 sp = shortest(adj, src, dst)
                 if not sp:
                     continue
-                err = abs(sp[0] - run["m"])
+                err = (0.0 if run["min_m"] <= sp[0] <= run["max_m"] else 1e9) if unchecked else abs(sp[0] - run["m"])
                 if best is None or err < best[0]:
                     best = (err, sp[0], sp[1], (ka, kb))
         results.append(best)
-        if best and best[0] <= tolerance(run["m"], best[3]):
+        if best and best[0] <= (0.0 if unchecked else tolerance(run["m"], best[3])):
             cat_ways |= best[2]
             if direction == "forward":
                 res["found_m"] = round(best[1])
-                res["status"] = "ок"
+                res["status"] = "без проверки" if unchecked else "ок"
                 res["note"] = f"привязка: {best[3][0]} → {best[3][1]}"
             else:
                 res["note"] = (res["note"] + "; " if res["note"] else "") + "обратное направление найдено"
@@ -265,7 +266,7 @@ def resolve_run(run: dict, osm: dict) -> dict:
                 res["note"] = f"длина не сошлась (официально {run['m']} м), участок не окрашен"
             else:
                 res["note"] = "начало или конец не найдены на карте"
-    if res["status"] == "ок" and not dk and results[1] is None:
+    if res["status"] in ("ок", "без проверки") and not dk and results[1] is None:
         res["note"] += "; обратное направление не найдено"
     res["ways"] = cat_ways
     return res
@@ -279,7 +280,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     doc = json.load(open(args.sections, encoding="utf-8"))
     runs = build_runs(doc["sections"])
-    osm = read_osm(args.pbf, runs)
+    osm = read_osm(args.pbf, runs + doc.get("extra_sections", []))
     ways_out: dict[str, str] = {}
     report = []
     ok_m = tot_m = 0
@@ -290,19 +291,24 @@ def main(argv=None) -> int:
             todo += [(x | {"parts": 1}, resolve_run({**x, "parts": 1}, osm)) for x in run["secs"]]
         else:
             todo.append((run, r))
+    for x in doc.get("extra_sections", []):  # участки без официальной длины: красим, но отдельно помечаем
+        todo.append((x | {"parts": 1}, resolve_run({**x, "m": None, "parts": 1}, osm)))
     for run, r in todo:
-        tot_m += run["m"]
-        if r["status"] == "ок":
+        extra = r["unchecked"]
+        if not extra:
+            tot_m += run["m"]
+        if r["status"] == "ок" and not extra:
             ok_m += run["m"]
+        if r["status"] in ("ок", "без проверки"):
             cat = "GPG" if r["road"].startswith("DK") else "AS"
             for w in r["ways"]:
                 ways_out[str(w)] = cat
         report.append({k: v for k, v in r.items() if k != "ways"} | {"ways_count": len(r["ways"])})
-        print(f"{'✔' if r['status'] == 'ок' else '✘'} {r['road']:5} {r['status']:9} "
-              f"офиц. {run['m']:>6} м, найдено {r['found_m'] if r['found_m'] is not None else '—':>6} м  "
+        print(f"{'✔' if r['status'] in ('ок', 'без проверки') else '✘'} {r['road']:5} {r['status']:12} "
+              f"офиц. {run['m'] if run.get('m') is not None else '—':>6} м, найдено {r['found_m'] if r['found_m'] is not None else '—':>6} м  "
               f"{run['from'][:38]} → {run['to'][:38]}  {r['note']}")
     print(f"\nОкрашено {ok_m / 1000:.1f} км из {tot_m / 1000:.1f} км официального списка, дорог в OSM: {len(ways_out)}.")
-    bad = [r for r in report if r["status"] != "ок"]
+    bad = [r for r in report if r["status"] not in ("ок", "без проверки")]
     if bad:
         print(f"Не сошлось: {len(bad)} цепочек. Они НЕ окрашены (см. отчёт в {args.out}).")
     with open(args.out, "w", encoding="utf-8") as f:

@@ -85,3 +85,21 @@ def test_resolve_on_synthetic_map(tmp_path):
     assert d["ways"]["100"] == "AS"
     assert d["resolved_m"] == 2740 * 2
     assert d["official_total_m"] == 2740 + 5000 + 2740 + 9000
+
+
+def test_extra_section_without_official_length(tmp_path):
+    osm = tmp_path / "t.osm"; osm.write_text(_osm(), "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [], "extra_sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "min_m": 2000, "max_m": 4000}]}), "utf-8")
+    out = tmp_path / "o.json"
+    assert rs.main([str(osm), str(secs), str(out)]) == 0
+    d = json.loads(out.read_text("utf-8"))
+    assert d["report"][0]["status"] == "без проверки" and d["report"][0]["unchecked"] is True
+    assert {"100", "101", "200", "201"} <= set(d["ways"])
+    assert d["resolved_m"] == 0  # в официальную сумму не входит
+    secs.write_text(json.dumps({"sections": [], "extra_sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "min_m": 100000, "max_m": 200000}]}), "utf-8")
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert d["report"][0]["status"] == "проверить" and not d["ways"]
