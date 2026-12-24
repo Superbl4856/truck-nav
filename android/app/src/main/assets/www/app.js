@@ -712,7 +712,7 @@ function renderCorrMarkers() {
   });
 }
 function renderCorrHome() {
-  const a = corr.active();
+  const a = corr.active().slice().sort((x, y) => (y.updated || 0) - (x.updated || 0));
   $("corrList").innerHTML = a.length ? a.map(c => `<div class="citem"><div class="b">${esc(corr.text(c))}<div class="hint">${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}</div></div>
       <button data-cdel="${esc(c.id)}">✕</button></div>`).join("") : '<div class="hint">Отметок пока нет.</div>';
 }
