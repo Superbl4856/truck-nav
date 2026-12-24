@@ -828,21 +828,26 @@ function addRestrLayers() {
   ensureBadgeImages();
   const slots = (kind) => { const o = ["match", ["get", "slot"]]; [-3, -2, -1, 0, 1, 2, 3].forEach(k => o.push(k, ["literal", kind(k)])); o.push(["literal", [0, 0]]); return o; };
   m.addLayer({id: "rdb-pt", type: "symbol", source: "rdb", minzoom: 12, filter: ["==", ["geometry-type"], "Point"],
-    layout: {"icon-image": ["match", ["get", "kind"], "forbidden", "rb-red", "weigh", "rb-purple", "rb-orange"], "icon-size": 0.6,
+    layout: {"icon-image": ["concat", "bd|", ["match", ["get", "kind"], "forbidden", "e5484d", "weigh", "7a4cd6", "f08a24"], "|", ["to-string", ["get", "label"]]], "icon-size": 1.1,
              "icon-allow-overlap": false, "icon-padding": 0, "icon-ignore-placement": false,
-             "icon-offset": slots(k => [k * 21.7, 0]),
-             "text-field": ["step", ["zoom"], "", 13, ["get", "label"]], "text-font": ["Noto Sans Bold"], "text-size": 10,
-             "text-allow-overlap": true, "text-ignore-placement": true, "text-optional": true, "text-offset": slots(k => [k * 1.3, 0])},
-    paint: {"text-color": "#fff"}}, before);
+             "icon-offset": slots(k => [k * 17.5, 0])}}, before);
 }
-function ensureBadgeImages() {
-  [["rb-red", "#e5484d"], ["rb-orange", "#f08a24"], ["rb-purple", "#7a4cd6"]].forEach(([name, color]) => {
-    if (S.map.hasImage(name)) return;
-    const c = document.createElement("canvas"); c.width = c.height = 40;
+function ensureBadgeImages() {  // знак как на дороге: белая середина, цветная каёмка и цифры, размер по тексту
+  if (S.badgeHook === S.map) return;
+  S.badgeHook = S.map;
+  S.map.on("styleimagemissing", e => {
+    const m = /^bd\|([0-9a-f]{6})\|(.*)$/.exec(e.id);
+    if (!m || S.map.hasImage(e.id)) return;
+    const col = "#" + m[1], txt = m[2], N = 64;
+    const c = document.createElement("canvas"); c.width = c.height = N;
     const g = c.getContext("2d");
-    g.beginPath(); g.arc(20, 20, 18, 0, 2 * Math.PI); g.fillStyle = color; g.fill();
-    g.lineWidth = 3; g.strokeStyle = "#fff"; g.stroke();
-    S.map.addImage(name, g.getImageData(0, 0, 40, 40));
+    g.beginPath(); g.arc(N / 2, N / 2, N / 2 - 2, 0, 2 * Math.PI); g.fillStyle = col; g.fill();
+    g.beginPath(); g.arc(N / 2, N / 2, N / 2 - 9, 0, 2 * Math.PI); g.fillStyle = "#fff"; g.fill();
+    let fs = 30; g.font = "bold " + fs + "px Arial, sans-serif";
+    while (fs > 12 && g.measureText(txt).width > 38) { fs -= 2; g.font = "bold " + fs + "px Arial, sans-serif"; }
+    g.fillStyle = col; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(txt, N / 2, N / 2 + 2);
+    S.map.addImage(e.id, g.getImageData(0, 0, N, N), {pixelRatio: 2});
   });
 }
 function prepRestr(g) {  // значки в одной точке раскладываем рядом друг с другом

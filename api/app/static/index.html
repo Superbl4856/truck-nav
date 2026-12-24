@@ -196,14 +196,14 @@ async function loadRestr() {
   groups.sort((x, y) => y.pills.length - x.pills.length);
   groups.forEach(gr => {
     const pt = map.latLngToContainerPoint(gr.ll);
-    const wpx = gr.pills.reduce((a, p) => a + 20 + 7 * String(p.label).length, 0);
+    const wpx = gr.pills.reduce((a, p) => a + 34 + 5 * String(p.label).length, 0);
     const cx = Math.floor((pt.x - wpx / 2) / 22), cy = Math.floor(pt.y / 24);
     const cells = []; for (let i = 0; i <= Math.ceil(wpx / 22); i++) cells.push((cx + i) + "," + cy);
     if (cells.some(c => taken.has(c))) return;
     cells.forEach(c => taken.add(c));
     const html = '<div style="display:flex;gap:2px;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
-      '<div style="background:' + (p.kind === "forbidden" ? "#e5484d" : p.kind === "weigh" ? "#7a4cd6" : "#f08a24") +
-      ';color:#fff;border:2px solid #fff;border-radius:11px;font:700 11px sans-serif;padding:0 6px;line-height:18px;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
+      '<div style="--c:' + (p.kind === "forbidden" ? "#e5484d" : p.kind === "weigh" ? "#7a4cd6" : "#f08a24") +
+      ';min-width:30px;height:30px;box-sizing:border-box;background:#fff;color:var(--c);border:4px solid var(--c);border-radius:15px;font:700 12px Arial,sans-serif;padding:0 3px;line-height:22px;text-align:center;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
     L.marker(gr.ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html}), interactive: false}).addTo(restrLayer);
   });
 }
