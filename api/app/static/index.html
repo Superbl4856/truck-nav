@@ -60,6 +60,13 @@ button.ib svg{width:18px;height:18px;display:block}
 .sg small{display:block;color:var(--muted)}
 .hint{font-size:13px;color:var(--muted)}
 @media (max-width:800px){.app{grid-template-columns:1fr}aside{max-height:none}#map{height:60vh}}
+.leaflet-control-layers{border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.leaflet-control-layers-toggle{width:44px;height:44px;background-size:26px}
+.leaflet-control-layers-list{padding:8px 12px;font-size:15px}
+.leaflet-control-layers label{display:block;margin:6px 0}
+.leaflet-control-layers label > span{display:flex;align-items:center;gap:10px}
+.leaflet-control-layers input[type=radio],.leaflet-control-layers input[type=checkbox]{width:auto;margin:0;flex:none}
+.leaflet-control-layers-separator{margin:6px -12px}
 </style>
 </head>
 <body>
@@ -161,7 +168,8 @@ let baseName = "Схема";
 try { const b = localStorage.getItem("trucknav_layer"); if (bases[b]) baseName = b; } catch (e) {}
 bases[baseName].addTo(map);
 const restrLayer = L.layerGroup();
-L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: false}).addTo(map);
+const layersCtl = L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: true}).addTo(map);
+document.querySelector(".leaflet-control-layers-toggle").addEventListener("click", () => layersCtl.expand());
 async function loadRestr() {
   if (!map.hasLayer(restrLayer)) return;
   restrLayer.clearLayers();
