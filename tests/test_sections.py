@@ -146,3 +146,22 @@ def test_failure_explains_reason(tmp_path):
     rs.main([str(osm), str(secs), str(out)])
     note = json.loads(out.read_text("utf-8"))["report"][0]["note"]
     assert "не найден конец" in note and "beta" in note
+
+
+def test_intermediate_junctions_of_a_failed_chain_are_found(tmp_path):
+    """Цепочка не сошлась по длине: участки решаются по одному, и им нужны промежуточные развязки."""
+    text = _osm().replace('<node id="4" lat="52.0" lon="20.04"></node>',
+                          '<node id="4" lat="52.0" lon="20.04"><tag k="highway" v="motorway_junction"/>'
+                          '<tag k="name" v="Srodek"/></node>')
+    assert "Srodek" in text
+    osm = tmp_path / "t.osm"; osm.write_text(text, "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Srodek", "m": 1371},
+        {"road": "S99", "from": "Węzeł Srodek", "to": "Węzeł Beta", "m": 5000},   # общая длина цепочки неверна
+    ]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    st = {r["to"]: r["status"] for r in d["report"]}
+    assert st["Węzeł Srodek"] == "ок"

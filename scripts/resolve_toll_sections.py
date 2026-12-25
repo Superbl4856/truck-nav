@@ -126,12 +126,15 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
     for r in runs:
         tok, dk = road_token(r["road"])
         main[tok] = {"dk": dk, "ways": []}
-        for key in ("from", "to"):
-            for kind, val in parse_anchor(r[key]):
-                if kind == "cross":
-                    cross_refs.add(val)
-                elif kind in ("place", "junction"):
-                    place_names.update(variants(val))
+        # берём названия у ВСЕХ участков цепочки: если цепочка не сошлась целиком,
+        # каждый участок решается отдельно и ему нужны промежуточные развязки
+        for sec in [r] + list(r.get("secs", [])):
+            for key in ("from", "to"):
+                for kind, val in parse_anchor(sec[key]):
+                    if kind == "cross":
+                        cross_refs.add(val)
+                    elif kind in ("place", "junction"):
+                        place_names.update(variants(val))
     cross_nodes: dict[str, set[int]] = defaultdict(set)
     junctions: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
     places: dict[str, list[tuple[float, float]]] = defaultdict(list)
