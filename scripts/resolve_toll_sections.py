@@ -423,6 +423,36 @@ def resolve_run(run: dict, osm: dict) -> dict:
     return res
 
 
+def way_len(w: dict) -> float:
+    return sum(dist_m((a[1], a[2]), (b[1], b[2])) for a, b in zip(w["nodes"], w["nodes"][1:]))
+
+
+def add_adjacent_links(osm: dict, painted_by_road: dict, ways_out: dict) -> int:
+    """Съезды (*_link) с тем же номером и совсем короткие отрезки, касающиеся окрашенной дороги: тоже платные.
+    Маршрут проезжает развязку по ним, а кратчайший путь между развязками их не включает."""
+    added = 0
+    for road, ids in painted_by_road.items():
+        tok, dk = road_token(road)
+        allw = osm["main"].get(tok, {}).get("ways", [])
+        nodes = {n for w in allw if w["id"] in ids for n, _, _ in w["nodes"]}
+        for _ in range(2):  # цепочка из двух-трёх коротких съездов
+            grew = False
+            for w in allw:
+                if w["id"] in ids:
+                    continue
+                if not any(n in nodes for n, _, _ in w["nodes"]):
+                    continue
+                if w["hw"].endswith("_link") and way_len(w) <= 2500 or way_len(w) <= 150:
+                    ids.add(w["id"])
+                    ways_out[str(w["id"])] = "GPG" if dk else "AS"
+                    nodes.update(n for n, _, _ in w["nodes"])
+                    added += 1
+                    grew = True
+            if not grew:
+                break
+    return added
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pbf")
@@ -433,6 +463,7 @@ def main(argv=None) -> int:
     runs = build_runs(doc["sections"])
     osm = read_osm(args.pbf, runs + doc.get("extra_sections", []))
     ways_out: dict[str, str] = {}
+    painted_by_road: dict[str, set] = defaultdict(set)
     report = []
     ok_m = tot_m = 0
     todo = []
@@ -455,10 +486,14 @@ def main(argv=None) -> int:
             cat = "GPG" if r["road"].startswith("DK") else "AS"
             for w in r["ways"]:
                 ways_out[str(w)] = cat
+                painted_by_road[r["road"]].add(w)
         report.append({k: v for k, v in r.items() if k != "ways"} | {"ways_count": len(r["ways"])})
         print(f"{'✔' if r['status'] in ('ок', 'без проверки') else '✘'} {r['road']:5} {r['status']:12} "
               f"офиц. {run['m'] if run.get('m') is not None else '—':>6} м, найдено {r['found_m'] if r['found_m'] is not None else '—':>6} м  "
               f"{run['from'][:38]} → {run['to'][:38]}  {r['note']}")
+    extra_links = add_adjacent_links(osm, painted_by_road, ways_out)
+    if extra_links:
+        print(f"Добавлено съездов и коротких отрезков при платных участках: {extra_links}.")
     per: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     for run, r in todo:
         if r["unchecked"]:

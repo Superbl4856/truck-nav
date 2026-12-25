@@ -215,3 +215,18 @@ def test_gap_in_road_number_is_bridged_by_unnumbered_link(tmp_path):
     assert d["report"][0]["status"] == "ок"
     assert {"100", "101", "102", "200", "201"} <= set(d["ways"])
     assert "съезды" in d["report"][0]["note"]
+
+
+def test_adjacent_link_with_same_ref_is_painted(tmp_path):
+    text = _osm().replace("</osm>",
+        '<node id="40" lat="52.002" lon="20.03"/>'
+        '<way id="150"><nd ref="3"/><nd ref="40"/><tag k="highway" v="motorway_link"/>'
+        '<tag k="ref" v="S99"/><tag k="oneway" v="yes"/></way></osm>')
+    osm = tmp_path / "t.osm"; osm.write_text(text, "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert "150" in d["ways"] and {"100", "101"} <= set(d["ways"])
