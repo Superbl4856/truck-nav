@@ -230,3 +230,19 @@ def test_adjacent_link_with_same_ref_is_painted(tmp_path):
     rs.main([str(osm), str(secs), str(out)])
     d = json.loads(out.read_text("utf-8"))
     assert "150" in d["ways"] and {"100", "101"} <= set(d["ways"])
+
+
+def test_parallel_way_with_same_ref_is_painted(tmp_path):
+    text = _osm().replace("</osm>",
+        '<node id="41" lat="52.0004" lon="20.03"/><node id="42" lat="52.0004" lon="20.04"/>'
+        '<way id="160"><nd ref="41"/><nd ref="42"/><tag k="highway" v="motorway"/><tag k="ref" v="S99"/></way>'
+        '<node id="43" lat="52.0200" lon="20.03"/><node id="44" lat="52.0200" lon="20.04"/>'
+        '<way id="161"><nd ref="43"/><nd ref="44"/><tag k="highway" v="motorway"/><tag k="ref" v="S99"/></way></osm>')
+    osm = tmp_path / "t.osm"; osm.write_text(text, "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert "160" in d["ways"] and "161" not in d["ways"]  # 160 вплотную, 161 за 2 км

@@ -463,6 +463,34 @@ def add_adjacent_links(osm: dict, painted_by_road: dict, ways_out: dict) -> int:
                     grew = True
             if not grew:
                 break
+    return added + add_parallel_carriageways(osm, painted_by_road, ways_out)
+
+
+def add_parallel_carriageways(osm: dict, painted_by_road: dict, ways_out: dict) -> int:
+    """Отрезки с тем же номером, лежащие вплотную к окрашенной дороге (вторая проезжая часть, развязка):
+    маршрут может ехать по ним, хотя кратчайший путь между развязками прошёл рядом."""
+    added = 0
+    for road, ids in painted_by_road.items():
+        tok, dk = road_token(road)
+        allw = osm["main"].get(tok, {}).get("ways", [])
+        grid: dict[tuple[int, int], list[tuple[float, float]]] = defaultdict(list)
+        for w in allw:
+            if w["id"] in ids:
+                for _, la, lo in w["nodes"]:
+                    grid[(int(la * 200), int(lo * 200 / 0.62))].append((la, lo))  # клетка около 550 м
+
+        def near(la: float, lo: float) -> bool:
+            gx, gy = int(la * 200), int(lo * 200 / 0.62)
+            return any(dist_m((la, lo), q) <= 200
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1) for q in grid.get((gx + dx, gy + dy), ()))
+
+        for w in allw:
+            if w["id"] in ids or w["id"] in osm.get("private", {}):
+                continue
+            if all(near(la, lo) for _, la, lo in w["nodes"]):
+                ids.add(w["id"])
+                ways_out[str(w["id"])] = "GPG" if dk else "AS"
+                added += 1
     return added
 
 
