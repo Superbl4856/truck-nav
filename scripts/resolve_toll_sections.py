@@ -300,10 +300,10 @@ def shortest(adj, sources: set[int], targets: set[int]):
     return None
 
 
-def tolerance(m: float, kinds: tuple[str, str]) -> float:
+def tolerance(m: float, kinds: tuple[str, str], parts: int = 1) -> float:
     if "place" in kinds:
         return max(0.15 * m, 2500.0)
-    if kinds == ("junction", "junction"):  # официальная длина считается между осями развязок, на карте узлы стоят иначе
+    if kinds == ("junction", "junction") and parts == 1:  # у цепочки допуск строгий, иначе путь срезает; официальная длина считается между осями развязок, на карте узлы стоят иначе
         return max(0.30 * m, 1200.0)
     return max(0.10 * m, 700.0)
 
@@ -339,7 +339,7 @@ def resolve_run(run: dict, osm: dict) -> dict:
         results.append(best)
     # принимаем любое направление, где длина сошлась (встречное нужно, когда прямого пути в карте нет)
     accepted = [(d, r) for d, r in zip(("forward", "back"), results)
-                if r and r[0] <= (0.0 if unchecked else tolerance(run["m"], r[3]))]
+                if r and r[0] <= (0.0 if unchecked else tolerance(run["m"], r[3], run.get("parts", 1)))]
     for d, r in accepted:
         cat_ways |= r[2]
     if accepted:
@@ -386,7 +386,8 @@ def main(argv=None) -> int:
     todo = []
     for run in runs:
         r = resolve_run(run, osm)
-        if r["status"] != "ок" and run["parts"] > 1:  # цепочка не сошлась: пробуем каждый участок отдельно
+        one_side = r["status"] == "ок" and not r["road"].startswith("DK") and "вторая проезжая часть" in r["note"]
+        if (r["status"] != "ок" or one_side) and run["parts"] > 1:  # цепочка не сошлась или найдена лишь одна проезжая часть: разбираем по участкам
             todo += [(x | {"parts": 1}, resolve_run({**x, "parts": 1}, osm)) for x in run["secs"]]
         else:
             todo.append((run, r))

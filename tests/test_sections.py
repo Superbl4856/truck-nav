@@ -182,3 +182,15 @@ def test_reverse_direction_accepted_when_forward_has_no_path(tmp_path):
 
 def test_junction_pair_has_wider_tolerance():
     assert rs.tolerance(6727, ("junction", "junction")) > rs.tolerance(6727, ("cross", "cross"))
+
+
+def test_chain_with_one_carriageway_is_split_into_sections(tmp_path):
+    """Цепочка нашлась только по одной проезжей части: участки решаются по одному, чтобы покрасить обе."""
+    osm = tmp_path / "t.osm"; osm.write_text(_osm(), "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert {"100", "101", "200", "201"} <= set(d["ways"])
