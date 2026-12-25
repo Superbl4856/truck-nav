@@ -515,6 +515,7 @@ function render(d) {
   }
   h += `<div class="legend"><span><i style="background:#1f9d55"></i>без e-TOLL</span>
     <span><i style="background:#0a84ff"></i>платный участок e-TOLL</span>
+    ${t && t.private_km > 0 ? '<span><i style="background:#ff7a00"></i>платная дорога оператора, не e-TOLL (' + t.private_km.toLocaleString("ru-RU") + ' км)</span>' : ""}
     <span><i style="background:#e02424"></i>запрещено вам</span>
     ${rs.some(s => s.kind === "destination") ? '<span><i style="background:#f59e0b"></i>только местная доставка</span>' : ""}</div>
     <div class="hint">Белые кружки — где e-TOLL начинается и заканчивается. Нажмите строку таблицы, чтобы увидеть участок на карте.</div>`;
@@ -551,6 +552,11 @@ $("build").onclick = async () => {
       const dot = (pt, txt) => L.circleMarker(pt, {radius: 7, color: "#0a84ff", weight: 3, fillColor: "#fff", fillOpacity: 1}).bindTooltip(txt + ": " + road);
       const g = L.layerGroup([line, dot(pts[0], "Начало e-TOLL"), dot(pts[pts.length - 1], "Конец e-TOLL")]);
       g.addTo(routeLayer); tollLayers.push(line);
+    });
+    if (d.toll) (d.toll.private_sections || []).forEach(q => {
+      if (!q.shape) return;
+      const info = `${(q.roads || []).join(", ") || "Платная дорога"}: ${q.km.toFixed(1)} км. Платная дорога оператора, оплата на шлагбаумах, не через e-TOLL`;
+      L.polyline(decode6(q.shape), {color: "#ff7a00", weight: 8, opacity: .95}).bindTooltip(info, {sticky: true}).addTo(routeLayer);
     });
     restrLayers = [];
     (d.restricted || []).forEach(sec => {

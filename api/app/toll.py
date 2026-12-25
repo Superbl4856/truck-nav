@@ -11,6 +11,7 @@ import yaml
 from .gpx import encode_polyline6
 
 ROAD_CLASS_AS = {"motorway", "trunk"}
+PRIVATE = "PRIVATE"  # метка в справочнике: платная дорога частного оператора, не e-TOLL
 PLANNED_EXPANSION_DATE = date(2027, 3, 16)  # только проект: платным не красим
 CATEGORY_LABELS = {
     "AS": "автострады и скоростные дороги (A, S)",
@@ -71,8 +72,13 @@ def load_toll_ways(ways_path: str, overrides_path: str | None = None, extra_path
     if extra_path and Path(extra_path).is_file():
         # участки из официального списка e-TOLL (новые с 1.02.2026), найденные scripts/resolve_toll_sections.py
         ex = json.loads(Path(extra_path).read_text(encoding="utf-8"))
+        official = set()
         for k, v in (ex.get("ways") or {}).items():
             ways[int(k)] = v
+            official.add(int(k))
+        for k in (ex.get("private") or {}):  # дороги частных операторов: платные, но не через e-TOLL
+            if int(k) not in official:
+                ways[int(k)] = PRIVATE
         if ex.get("resolved_m") is not None and ex.get("official_total_m"):
             miss = ex["official_total_m"] - ex["resolved_m"]
             if miss > 0:
@@ -117,6 +123,8 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
         "total": 0.0,
         "toll_distance_km": 0.0,
         "sections": [],
+        "private_sections": [],
+        "private_km": 0.0,
         "warnings": warnings,
     }
     if weight_key is None:
@@ -129,10 +137,26 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     unverified_km = 0.0
 
     free_fast: list = []  # диагностика: автомагистрали и экспресс-дороги, не найденные в списке платных
+    priv: list[dict] = []
+    prev_priv = False
     gap = True  # между участками был неплатный отрезок (или это начало маршрута)
     for e in edges:
         km = float(e.get("length", 0))
         way_id = e.get("way_id")
+        if toll_ways.get(way_id) == PRIVATE:
+            gap = True
+            coords = [tuple(c) for c in (e.get("coords") or [])]
+            names = list(e.get("names") or [])
+            if prev_priv and priv:
+                priv[-1]["km"] += km
+                if priv[-1]["_coords"] and coords[:1] == priv[-1]["_coords"][-1:]:
+                    coords = coords[1:]
+                priv[-1]["_coords"] += coords
+            else:
+                priv.append({"roads": names, "km": km, "_coords": coords})
+            prev_priv = True
+            continue
+        prev_priv = False
         if way_id in toll_ways:
             cat, verified = toll_ways[way_id], True
         elif e.get("toll"):
@@ -168,6 +192,16 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
         s["km"] = round(s["km"], 3)
         s["cost"] = round(s["cost"], 2)
         s["category_label"] = CATEGORY_LABELS[s["category"]]
+    for q in priv:
+        pts = q.pop("_coords")
+        q["shape"] = encode_polyline6(pts) if len(pts) >= 2 else None
+        q["km"] = round(q["km"], 3)
+    result["private_sections"] = priv
+    result["private_km"] = round(sum(q["km"] for q in priv), 2)
+    if priv:
+        warnings.append(
+            f"{result['private_km']:.1f} км маршрута идут по платной дороге частного оператора "
+            "(оранжевая линия): оплата на шлагбаумах оператора, не через e-TOLL и не входит в сумму e-TOLL.")
     result["sections"] = sections
     result["total"] = round(total, 2)
     result["toll_distance_km"] = round(sum(s["km"] for s in sections), 2)

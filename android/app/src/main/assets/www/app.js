@@ -173,8 +173,9 @@ function prepare(doc) {
     return Object.assign({}, sec, {kind, coords: c, s0: Math.min(p0.s, p1.s), s1: Math.max(p0.s, p1.s)});
   };
   r.tolls = ((doc.toll && doc.toll.sections) || []).filter(s => s.shape).map(s => zone(s, "toll")).filter(Boolean);
+  r.privs = ((doc.toll && doc.toll.private_sections) || []).filter(s => s.shape).map(s => zone(s, "priv")).filter(Boolean);
   r.restr = (doc.restricted || []).filter(s => s.shape).map(s => zone(s, s.kind === "forbidden" ? "bad" : "dest")).filter(Boolean);
-  r.zones = [...r.tolls, ...r.restr].map((z, i) => Object.assign(z, {id: "z" + i})).sort((a, b) => a.s0 - b.s0);
+  r.zones = [...r.tolls, ...r.privs, ...r.restr].map((z, i) => Object.assign(z, {id: "z" + i})).sort((a, b) => a.s0 - b.s0);
   return r;
 }
 
@@ -203,6 +204,7 @@ function buildGeo(r) {
     route: {type: "Feature", geometry: {type: "LineString", coordinates: ll(r.pts)}},
     done: emptyLine(), off: emptyLine(), tolldone: {type: "FeatureCollection", features: []},
     toll: {type: "FeatureCollection", features: r.tolls.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
+    priv: {type: "FeatureCollection", features: r.privs.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     restr: {type: "FeatureCollection", features: r.restr.map(z => ({type: "Feature", properties: {kind: z.kind}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     dots: {type: "FeatureCollection", features: dots.map(p => ({type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [p[1], p[0]]}}))}
   };
@@ -214,6 +216,7 @@ function addRouteLayers() {
   line("route-casing", "route", {"line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 16]});
   line("route-line", "route", {"line-color": "#1f9d55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
   line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
+  line("route-priv", "priv", {"line-color": "#ff7a00", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
   line("route-done", "done", {"line-color": "#9aa8a0", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
   line("route-tolldone", "tolldone", {"line-color": "#7ea6dc", "line-opacity": 0.85, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
   line("route-restr", "restr", {"line-color": ["match", ["get", "kind"], "bad", "#e5484d", "#f5a524"],
@@ -358,7 +361,7 @@ function openRoute(id) {
 function closePreview() {
   show("home");
   clearMarkers(); S.route = null; S.geo = null;
-  if (S.map) ["route", "done", "toll", "tolldone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "tolldone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
+  if (S.map) ["route", "done", "toll", "priv", "tolldone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "priv" || id === "tolldone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
 }
 $("pvClose").onclick = closePreview;
 $("pvGo").onclick = () => startNav(false);
@@ -523,20 +526,21 @@ function voiceAndHud(n, speedKmh, p, f) {
   });
   // зоны: e-TOLL и запреты
   let alert = null;
-  const prio = {bad: 3, dest: 2, toll: 1};
+  const prio = {bad: 3, dest: 2, toll: 1, priv: 1};
   r.zones.forEach(z => {
     const ahead = z.s0 - s, inside = s >= z.s0 && s <= z.s1, id = z.id;
     const reason = (z.reasons && z.reasons[0]) || "";
     if (!inside && s > z.s1) {
       if (n.zoneIn.has(id) && !n.said.has(id + "o")) {
         n.said.add(id + "o");
-        if (z.kind === "toll") say("Платный участок закончился."); else if (z.kind === "bad") say("Запретный участок закончился.");
+        if (z.kind === "toll") say("Платный участок закончился."); else if (z.kind === "priv") say("Платная дорога оператора закончилась."); else if (z.kind === "bad") say("Запретный участок закончился.");
       }
       return;
     }
     if (!inside && ahead > 0 && ahead <= far && !n.said.has(id + "a")) {
       n.said.add(id + "a");
       if (z.kind === "toll") say("Через " + distWords(ahead) + " платная дорога e-TOLL.");
+      else if (z.kind === "priv") say("Через " + distWords(ahead) + " платная дорога оператора. Оплата на шлагбауме, не через e-TOLL.");
       else if (z.kind === "bad") say("Внимание! Через " + distWords(ahead) + " участок, запрещённый для вашего грузовика. " + reason);
       else say("Через " + distWords(ahead) + " участок только для местной доставки.");
     }
@@ -545,7 +549,7 @@ function voiceAndHud(n, speedKmh, p, f) {
       if (!n.said.has(id + "i")) {
         n.said.add(id + "i");
         if (z.kind === "bad") say("Внимание, вы на запретном участке. " + reason);
-        else if (!n.said.has(id + "a")) say(z.kind === "toll" ? "Платная дорога e-TOLL." : "Участок только для местной доставки.");
+        else if (!n.said.has(id + "a")) say(z.kind === "toll" ? "Платная дорога e-TOLL." : z.kind === "priv" ? "Платная дорога оператора. Оплата на шлагбауме." : "Участок только для местной доставки.");
       }
     }
     if (ahead <= 2500) {
@@ -558,6 +562,7 @@ function voiceAndHud(n, speedKmh, p, f) {
     const z = alert.z, reason = (z.reasons && z.reasons[0]) || "";
     al.className = z.kind; al.hidden = false;
     if (z.kind === "toll") al.textContent = alert.inside ? "e-TOLL · ещё " + fmtDist(z.s1 - s) : "e-TOLL через " + fmtDist(alert.ahead);
+    else if (z.kind === "priv") al.textContent = alert.inside ? "Платная дорога оператора · ещё " + fmtDist(z.s1 - s) : "Платная дорога оператора через " + fmtDist(alert.ahead);
     else if (z.kind === "bad") al.textContent = (alert.inside ? "ЗАПРЕТ · ещё " + fmtDist(z.s1 - s) : "ЗАПРЕТ через " + fmtDist(alert.ahead)) + (reason ? " · " + reason : "");
     else al.textContent = alert.inside ? "Только доставка · ещё " + fmtDist(z.s1 - s) : "Только доставка через " + fmtDist(alert.ahead);
   } else al.hidden = true;

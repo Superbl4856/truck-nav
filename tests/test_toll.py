@@ -98,3 +98,21 @@ def test_planned_expansion_warning():
     late = compute_toll([], {}, t, 40, 6, on_date=date(2027, 3, 16))
     assert not any("880" in w for w in early["warnings"])
     assert any("880" in w for w in late["warnings"])
+
+
+def test_private_operator_road_is_separate_and_free_of_etoll():
+    edges = [edge(1, 50), edge(7, 30, names=("A1",)), edge(7, 20, names=("A1",)), edge(1, 10)]
+    r = compute_toll(edges, {1: "AS", 7: "PRIVATE"}, TARIFFS, 40, 6, on_date=D2027)
+    assert r["total"] == round(60 * 0.58, 2) and r["toll_distance_km"] == 60.0
+    assert r["private_km"] == 50.0 and len(r["private_sections"]) == 1
+    assert any("частного оператора" in w for w in r["warnings"])
+
+
+def test_load_private_does_not_override_official(tmp_path):
+    import json
+    from app.toll import load_toll_ways
+    base = tmp_path / "b.json"; base.write_text(json.dumps({"ways": {"1": "AS", "2": "AS"}}))
+    ex = tmp_path / "x.json"
+    ex.write_text(json.dumps({"ways": {"2": "AS"}, "private": {"1": "GTC", "2": "GTC"}}))
+    ways, _ = load_toll_ways(str(base), None, str(ex))
+    assert ways[1] == "PRIVATE" and ways[2] == "AS"

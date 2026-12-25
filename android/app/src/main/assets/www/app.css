@@ -44,7 +44,7 @@ h2{margin:22px 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.06e
 #turnStreet{font-size:15px;font-weight:600;margin-top:2px;line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #turnThen{display:none}
 #alert{position:absolute;left:10px;right:10px;top:calc(max(10px,env(safe-area-inset-top)) + 84px);padding:4px 12px;font-size:14px;line-height:1.3;border-radius:10px;font-weight:700;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4)}
-#alert.toll{background:var(--blue)}#alert.bad{background:var(--red)}#alert.dest{background:var(--amber);color:#2a1a00}
+#alert.toll{background:var(--blue)}#alert.priv{background:#ff7a00;color:#2a1000}#alert.bad{background:var(--red)}#alert.dest{background:var(--amber);color:#2a1a00}
 #offroute{position:absolute;left:10px;right:10px;top:calc(max(10px,env(safe-area-inset-top)) + 122px);padding:4px 12px;font-size:14px;border-radius:10px;background:var(--amber);color:#2a1a00;font-weight:700}
 #said{position:absolute;left:10px;right:90px;bottom:118px;font-size:14px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
 #side{position:absolute;right:10px;bottom:120px;display:flex;flex-direction:column;gap:10px}

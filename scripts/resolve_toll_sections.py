@@ -26,6 +26,9 @@ from collections import defaultdict
 PLACES = {"city", "town", "village", "hamlet", "suburb", "locality", "neighbourhood", "quarter", "isolated_dwelling"}
 POOL_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary_link", "secondary_link"}
 POOL_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary_link", "secondary_link"}
+# платные дороги с частным оператором: плата не через e-TOLL, а на шлагбаумах оператора
+PRIVATE_RE = re.compile(r"gdansk transport|\bgtc\b|autostrada wielkopolska|stalexport|autostrada eksploatacja|amberone|"
+                        r"autostrada slaska|katowice.krakow|concession|koncesj", re.I)
 ROAD_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link"}
 
 
@@ -163,12 +166,21 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
 
     # Проход 1: только дороги (без координат, быстро и без большой памяти)
     raw_ways: list[tuple[str, dict]] = []
+    private: dict[int, str] = {}  # платные дороги частных операторов (не e-TOLL): way -> оператор
+    tag_ops: dict[int, str] = {}  # все платные по тегам motorway/trunk: way -> оператор (для диагностики)
     pool_ways: list[dict] = []  # съезды и дороги без нужного номера: нужны, чтобы пройти развязку, где номер «рвётся»
     max_way = 0
     for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
         max_way = max(max_way, o.id)
         hw, ref = t.get("highway"), t.get("ref")
+        if hw in ("motorway", "motorway_link", "trunk", "trunk_link") and t.get("toll:hgv") != "no" \
+                and (t.get("toll") == "yes" or t.get("toll:hgv") == "yes"):
+            op = t.get("operator") or t.get("toll:operator") or t.get("network") or "?"
+            tag_ops[o.id] = op
+            if PRIVATE_RE.search(norm(" ".join(filter(None, (t.get("operator"), t.get("toll:operator"), t.get("name")))))
+                                 .replace("  ", " ")) or PRIVATE_RE.search(op):
+                private[o.id] = op
         if hw not in ROAD_HW:
             continue
         toks = [x.strip() for x in ref.split(";")] if ref else []
@@ -223,7 +235,8 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         if len(nodes) >= 2:
             pool.append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
     return {"pool": pool, "main": main, "cross": cross_nodes, "junctions": junctions, "places": places,
-            "junction_all": sorted(junction_all), "max_way_id": max_way}
+            "junction_all": sorted(junction_all), "max_way_id": max_way,
+            "private": private, "tag_ops": tag_ops}
 
 
 def build_graph(ways: list[dict]):
@@ -494,6 +507,15 @@ def main(argv=None) -> int:
     extra_links = add_adjacent_links(osm, painted_by_road, ways_out)
     if extra_links:
         print(f"Добавлено съездов и коротких отрезков при платных участках: {extra_links}.")
+    private_out = {str(w): op for w, op in osm.get("private", {}).items() if str(w) not in ways_out}
+    unmatched: dict[str, int] = defaultdict(int)
+    for w, op in osm.get("tag_ops", {}).items():
+        if str(w) not in ways_out and str(w) not in private_out:
+            unmatched[op] += 1
+    print(f"Платных дорог частных операторов (вне e-TOLL): {len(private_out)} отрезков карты.")
+    if unmatched:
+        print("Платные по тегам карты, но не из списка e-TOLL и не частные (оператор: отрезков): " +
+              ", ".join(f"{k}: {v}" for k, v in sorted(unmatched.items(), key=lambda x: -x[1])[:12]))
     per: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     for run, r in todo:
         if r["unchecked"]:
@@ -510,6 +532,7 @@ def main(argv=None) -> int:
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"source": doc.get("source"), "effective": doc.get("effective"),
                    "official_total_m": tot_m, "resolved_m": ok_m, "max_way_id": osm.get("max_way_id"),
+                   "private": private_out, "tag_ops_unmatched": dict(unmatched),
                    "ways": ways_out, "report": report},
                   f, ensure_ascii=False, separators=(",", ":"))
     return 0
