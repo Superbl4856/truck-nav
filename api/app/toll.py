@@ -76,13 +76,13 @@ def load_toll_ways(ways_path: str, overrides_path: str | None = None, extra_path
             miss = ex["official_total_m"] - ex["resolved_m"]
             if miss > 0:
                 warnings.append(
-                    f"Новые платные участки с 1 февраля 2026 найдены на карте не полностью: "
+                    f"Платные участки из официального списка e-TOLL найдены на карте не полностью: "
                     f"{ex['resolved_m'] / 1000:.0f} из {ex['official_total_m'] / 1000:.0f} км. "
-                    f"Остальное смотрите в отчёте data/toll_feb2026.json.")
+                    f"Остальное смотрите в отчёте data/toll_network.json.")
     else:
         warnings.append(
-            "Нет файла data/toll_feb2026.json: новые платные участки с 1 февраля 2026 могут быть "
-            "показаны как бесплатные. Запустите update.bat.")
+            "Нет файла data/toll_network.json: часть платных участков (в том числе новые с 1 февраля 2026) "
+            "может быть показана как бесплатная. Запустите update.bat.")
     if overrides_path and Path(overrides_path).is_file():
         ov = json.loads(Path(overrides_path).read_text(encoding="utf-8"))
         for k, v in (ov.get("add") or {}).items():

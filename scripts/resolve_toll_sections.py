@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Находит в карте OSM платные участки из официального списка e-TOLL (новые с 1 февраля 2026).
 
-Список (scripts/toll_sections_2026_02.json) взят у Минфина: дорога, начало, конец, длина в метрах.
+Список (scripts/toll_sections.json) взят у Минфина: дорога, начало, конец, длина в метрах.
 Для каждой цепочки участков скрипт:
   1. находит начало и конец на карте (узел «Węzeł …», перекрёсток с дорогой по номеру или населённый пункт);
   2. строит кратчайший путь по дороге с этим номером (в обе стороны);
@@ -10,7 +10,7 @@
 
 Запуск (в Docker, см. docker-compose.yml, сервис extract-sections):
     python scripts/resolve_toll_sections.py valhalla_data/poland-latest.osm.pbf \
-        scripts/toll_sections_2026_02.json data/toll_feb2026.json
+        scripts/toll_sections.json data/toll_network.json
 """
 from __future__ import annotations
 
@@ -117,35 +117,52 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
     junctions: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
     places: dict[str, list[tuple[float, float]]] = defaultdict(list)
 
-    fp = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY).with_locations().with_filter(
-        osmium.filter.KeyFilter("highway", "place"))
-    for o in fp:
+    # Проход 1: только дороги (без координат, быстро и без большой памяти)
+    raw_ways: list[tuple[str, dict]] = []
+    for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
-        if o.is_node():
-            if not o.location.valid():
-                continue
-            nm = norm(t.get("name", ""))
-            if t.get("highway") == "motorway_junction" and nm in place_names:
-                junctions[nm].append((o.id, o.location.lat, o.location.lon))
-            elif t.get("place") in PLACES and nm in place_names:
-                places[nm].append((o.location.lat, o.location.lon))
-            continue
-        hw = t.get("highway")
-        ref = t.get("ref")
+        hw, ref = t.get("highway"), t.get("ref")
         if hw not in ROAD_HW or not ref:
             continue
         toks = [x.strip() for x in ref.split(";")]
-        nodes = [(n.ref, n.location.lat, n.location.lon) for n in o.nodes if n.location.valid()]
-        if len(nodes) < 2:
+        if not any(tok in main or tok in cross_refs for tok in toks):
             continue
+        ids = [n.ref for n in o.nodes]
+        if len(ids) < 2:
+            continue
+        for tok in toks:
+            if tok in cross_refs:
+                cross_nodes[tok].update(ids)
         ow = t.get("oneway")
         oneway = -1 if ow == "-1" else 1 if ow in ("yes", "1", "true") or (
             ow is None and (hw.startswith("motorway") or t.get("junction") == "roundabout")) else 0
         for tok in toks:
             if tok in main:
-                main[tok]["ways"].append({"id": o.id, "nodes": nodes, "oneway": oneway, "hw": hw})
-            if tok in cross_refs:
-                cross_nodes[tok].update(n[0] for n in nodes)
+                raw_ways.append((tok, {"id": o.id, "ids": ids, "oneway": oneway, "hw": hw}))
+
+    # Проход 2: узлы с названиями (развязки и населённые пункты)
+    for o in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.KeyFilter("highway", "place")):
+        if not o.location.valid():
+            continue
+        t = o.tags
+        nm = norm(t.get("name", ""))
+        if nm not in place_names:
+            continue
+        if t.get("highway") == "motorway_junction":
+            junctions[nm].append((o.id, o.location.lat, o.location.lon))
+        elif t.get("place") in PLACES:
+            places[nm].append((o.location.lat, o.location.lon))
+
+    # Проход 3: координаты только тех узлов, из которых состоят нужные дороги
+    need = {n for _, w in raw_ways for n in w["ids"]}
+    coord: dict[int, tuple[float, float]] = {}
+    for o in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(list(need))):
+        if o.location.valid():
+            coord[o.id] = (o.location.lat, o.location.lon)
+    for tok, w in raw_ways:
+        nodes = [(i, *coord[i]) for i in w["ids"] if i in coord]
+        if len(nodes) >= 2:
+            main[tok]["ways"].append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
     return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places}
 
 
@@ -233,7 +250,9 @@ def resolve_run(run: dict, osm: dict) -> dict:
     if not ways:
         res["note"] = f"на карте нет дороги с номером {tok}"
         return res
-    adj, pos = build_graph(ways)
+    if "graph" not in osm["main"][tok]:
+        osm["main"][tok]["graph"] = build_graph(ways)
+    adj, pos = osm["main"][tok]["graph"]
     cat_ways: set[int] = set()
     results = []
     for direction in ("forward", "back"):

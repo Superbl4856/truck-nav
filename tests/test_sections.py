@@ -25,9 +25,10 @@ def test_runs_chain():
 
 
 def test_official_list_total():
-    d = json.loads((Path(__file__).resolve().parents[1] / "scripts" / "toll_sections_2026_02.json").read_text("utf-8"))
-    assert len(d["sections"]) == 115
-    assert sum(s["m"] for s in d["sections"]) == 645802
+    d = json.loads((Path(__file__).resolve().parents[1] / "scripts" / "toll_sections.json").read_text("utf-8"))
+    assert len(d["sections"]) == 1037
+    assert sum(s["m"] for s in d["sections"]) == 5873768
+    assert {s["cat"] for s in d["sections"]} == {"A", "S", "G"}
 
 
 def _osm():
