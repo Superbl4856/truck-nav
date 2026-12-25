@@ -33,6 +33,25 @@ def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+ABBR = [(r"\btryb\b", ["trybunalski"]), (r"\bmaz\b", ["mazowiecki", "mazowiecka", "mazowieckie"]),
+        (r"\bwlkp\b", ["wielkopolski", "wielkopolska", "wielkopolskie"]), (r"\bsl\b", ["slaski", "slaska"]),
+        (r"\bgor\b", ["gorny", "gorna", "gorne"]), (r"\bdol\b", ["dolny", "dolna", "dolne"]),
+        (r"\bpn\b", ["polnoc"]), (r"\bpd\b", ["poludnie"]), (r"\bzach\b", ["zachod"]), (r"\bwsch\b", ["wschod"])]
+
+
+def variants(name: str) -> list[str]:
+    """Названия в списке сокращены («Tryb.», «Maz.»), в OSM они полные: пробуем оба написания."""
+    base = norm(name)
+    out = [base]
+    for pat, subs in ABBR:
+        nxt = []
+        for v in out:
+            if re.search(pat, v):
+                nxt += [re.sub(pat, sub, v) for sub in subs]
+        out += nxt
+    return list(dict.fromkeys(out))
+
+
 def dist_m(a, b) -> float:
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
@@ -112,19 +131,34 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
                 if kind == "cross":
                     cross_refs.add(val)
                 elif kind in ("place", "junction"):
-                    place_names.add(norm(val))
+                    place_names.update(variants(val))
     cross_nodes: dict[str, set[int]] = defaultdict(set)
     junctions: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
     places: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    junction_all: set[str] = set()
+
+    # Проход 0: маршруты-отношения (route=road, ref=S7). В них входят и куски дороги без собственного тега ref
+    rel_tokens: dict[int, set[str]] = defaultdict(set)
+    for o in osmium.FileProcessor(pbf, osmium.osm.RELATION).with_filter(osmium.filter.KeyFilter("route")):
+        t = o.tags
+        if t.get("route") != "road":
+            continue
+        wanted = [x.strip() for x in (t.get("ref") or "").split(";") if x.strip() in main or x.strip() in cross_refs]
+        if not wanted:
+            continue
+        for m in o.members:
+            if m.type == "w":
+                rel_tokens[m.ref].update(wanted)
 
     # Проход 1: только дороги (без координат, быстро и без большой памяти)
     raw_ways: list[tuple[str, dict]] = []
     for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
         hw, ref = t.get("highway"), t.get("ref")
-        if hw not in ROAD_HW or not ref:
+        if hw not in ROAD_HW:
             continue
-        toks = [x.strip() for x in ref.split(";")]
+        toks = [x.strip() for x in ref.split(";")] if ref else []
+        toks += [x for x in rel_tokens.get(o.id, ()) if x not in toks]
         if not any(tok in main or tok in cross_refs for tok in toks):
             continue
         ids = [n.ref for n in o.nodes]
@@ -146,6 +180,10 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
             continue
         t = o.tags
         nm = norm(t.get("name", ""))
+        if nm.startswith("wezel "):
+            nm = nm[6:]
+        if t.get("highway") == "motorway_junction" and nm:
+            junction_all.add(nm)
         if nm not in place_names:
             continue
         if t.get("highway") == "motorway_junction":
@@ -163,7 +201,8 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         nodes = [(i, *coord[i]) for i in w["ids"] if i in coord]
         if len(nodes) >= 2:
             main[tok]["ways"].append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
-    return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places}
+    return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places,
+            "junction_all": sorted(junction_all)}
 
 
 def build_graph(ways: list[dict]):
@@ -194,21 +233,36 @@ def nearest(pos: dict, point, limit_m: float) -> int | None:
 
 
 def candidates(kind: str, val: str, osm: dict, pos: dict) -> set[int]:
+    out: set[int] = set()
     if kind == "junction":
-        out = set()
-        for nid, la, lo in osm["junctions"].get(norm(val), []):
-            n = nid if nid in pos else nearest(pos, (la, lo), 1500)
-            if n is not None:
-                out.add(n)
+        for v in variants(val):
+            for nid, la, lo in osm["junctions"].get(v, []):
+                n = nid if nid in pos else nearest(pos, (la, lo), 1500)
+                if n is not None:
+                    out.add(n)
         return out
     if kind == "cross":
         return {n for n in osm["cross"].get(val, set()) if n in pos}
-    out = set()
-    for pt in osm["places"].get(norm(val), []):
-        n = nearest(pos, pt, 3000)
-        if n is not None:
-            out.add(n)
+    for v in variants(val):
+        for pt in osm["places"].get(v, []):
+            n = nearest(pos, pt, 3000)
+            if n is not None:
+                out.add(n)
     return out
+
+
+def explain(text: str, osm: dict, pos: dict) -> str:
+    """Почему конец участка не нашёлся: сколько вариантов на карте и какие похожие названия есть."""
+    import difflib
+    parts = []
+    for kind, val in parse_anchor(text):
+        n = len(candidates(kind, val, osm, pos))
+        s = f"{kind} «{val}»: {n}"
+        if n == 0 and kind == "junction":
+            cl = difflib.get_close_matches(norm(val), osm["junction_all"], n=3, cutoff=0.6)
+            s += " (похожие развязки: " + (", ".join(cl) if cl else "нет") + ")"
+        parts.append(s)
+    return "; ".join(parts)
 
 
 def shortest(adj, sources: set[int], targets: set[int]):
@@ -284,7 +338,14 @@ def resolve_run(run: dict, osm: dict) -> dict:
                 res["status"] = "проверить"
                 res["note"] = f"длина не сошлась (официально {run['m']} м), участок не окрашен"
             else:
-                res["note"] = "начало или конец не найдены на карте"
+                a_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(a_txt))
+                b_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(b_txt))
+                if a_ok and b_ok:
+                    res["note"] = "оба конца найдены, но пути между ними по дороге нет (разрыв в карте)"
+                else:
+                    res["note"] = ("не найдено начало: " + explain(a_txt, osm, pos) if not a_ok else "") + \
+                                  ("; " if not a_ok and not b_ok else "") + \
+                                  ("не найден конец: " + explain(b_txt, osm, pos) if not b_ok else "")
     if res["status"] in ("ок", "без проверки") and not dk and results[1] is None:
         res["note"] += "; обратное направление не найдено"
     res["ways"] = cat_ways
@@ -326,6 +387,15 @@ def main(argv=None) -> int:
         print(f"{'✔' if r['status'] in ('ок', 'без проверки') else '✘'} {r['road']:5} {r['status']:12} "
               f"офиц. {run['m'] if run.get('m') is not None else '—':>6} м, найдено {r['found_m'] if r['found_m'] is not None else '—':>6} м  "
               f"{run['from'][:38]} → {run['to'][:38]}  {r['note']}")
+    per: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+    for run, r in todo:
+        if r["unchecked"]:
+            continue
+        per[run["road"]][1] += run["m"]
+        if r["status"] == "ок":
+            per[run["road"]][0] += run["m"]
+    print("\nПо дорогам (найдено / всего, км):")
+    print("  " + "  ".join(f"{k}: {v[0] / 1000:.0f}/{v[1] / 1000:.0f}" for k, v in sorted(per.items())))
     print(f"\nОкрашено {ok_m / 1000:.1f} км из {tot_m / 1000:.1f} км официального списка, дорог в OSM: {len(ways_out)}.")
     bad = [r for r in report if r["status"] not in ("ок", "без проверки")]
     if bad:

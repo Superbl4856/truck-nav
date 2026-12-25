@@ -104,3 +104,45 @@ def test_extra_section_without_official_length(tmp_path):
     rs.main([str(osm), str(secs), str(out)])
     d = json.loads(out.read_text("utf-8"))
     assert d["report"][0]["status"] == "проверить" and not d["ways"]
+
+
+def test_variants_expand_abbreviations():
+    v = rs.variants("Tomaszów Maz. Południe")
+    assert "tomaszow mazowiecki poludnie" in v and "tomaszow mazowiecka poludnie" in v
+    assert "piotrkow trybunalski zachod" in rs.variants("Piotrków Tryb. Zachód")
+
+
+def test_relation_members_prefix_and_abbreviation(tmp_path):
+    lon = lambda i: 20.0 + 0.01 * i
+    L = ['<?xml version="1.0"?><osm version="0.6">']
+    for i in range(1, 8):
+        tag = ""
+        if i == 2: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Węzeł Piotrków Trybunalski Zachód"/>'
+        if i == 6: tag = '<tag k="highway" v="motorway_junction"/><tag k="name" v="Tomaszów Mazowiecki"/>'
+        L.append(f'<node id="{i}" lat="52.0" lon="{lon(i)}">{tag}</node>')
+    m = '<tag k="highway" v="motorway"/><tag k="oneway" v="yes"/>'
+    L.append(f'<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/>{m}<tag k="ref" v="S88"/></way>')
+    L.append(f'<way id="11"><nd ref="4"/><nd ref="5"/><nd ref="6"/><nd ref="7"/>{m}</way>')  # без собственного ref
+    L.append('<relation id="90"><member type="way" ref="10" role=""/><member type="way" ref="11" role=""/>'
+             '<tag k="type" v="route"/><tag k="route" v="road"/><tag k="ref" v="S88"/></relation>')
+    L.append("</osm>")
+    osm = tmp_path / "t.osm"; osm.write_text("\n".join(L), "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S88", "from": "Węzeł Piotrków Tryb. Zachód", "to": "Węzeł Tomaszów Maz.", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert d["report"][0]["status"] == "ок", d["report"][0]
+    assert {"10", "11"} <= set(d["ways"])
+
+
+def test_failure_explains_reason(tmp_path):
+    osm = tmp_path / "t.osm"; osm.write_text(_osm(), "utf-8")
+    secs = tmp_path / "s.json"
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Betta", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    note = json.loads(out.read_text("utf-8"))["report"][0]["note"]
+    assert "не найден конец" in note and "beta" in note

@@ -34,10 +34,8 @@ if exist C:\truck-nav\data\restricted_geo.json (
 ) else (
   docker compose run --rm extract || goto err
 )
-if not exist C:\truck-nav\data\toll_network.json (
-  echo Сверяю платные дороги e-TOLL с официальным списком, 1037 участков, несколько минут...
-  docker compose run --rm extract-sections || goto err
-)
+echo Сверяю платные дороги e-TOLL с официальным списком, около минуты...
+docker compose run --rm extract-sections || goto err
 echo [4/4] Перезапускаю сервер навигатора...
 docker compose up -d --build api || goto err
 echo.
