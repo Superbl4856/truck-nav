@@ -37,7 +37,7 @@ if exist C:\truck-nav\data\restricted_geo.json (
 echo Сверяю платные дороги e-TOLL с официальным списком, около минуты...
 docker compose run --rm extract-sections || goto err
 echo [4/4] Перезапускаю сервер навигатора...
-docker compose up -d --build api || goto err
+docker compose up -d --build --force-recreate api || goto err
 echo.
 echo ============================================
 echo   ГОТОВО. Можно закрыть это окно.
