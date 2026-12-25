@@ -24,6 +24,8 @@ import unicodedata
 from collections import defaultdict
 
 PLACES = {"city", "town", "village", "hamlet", "suburb", "locality", "neighbourhood", "quarter", "isolated_dwelling"}
+POOL_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary_link", "secondary_link"}
+POOL_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary_link", "secondary_link"}
 ROAD_HW = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link"}
 
 
@@ -110,6 +112,12 @@ def build_runs(sections: list[dict]) -> list[dict]:
 
 
 # ---------- чтение карты ----------
+def _oneway(t, hw: str) -> int:
+    ow = t.get("oneway")
+    return -1 if ow == "-1" else 1 if ow in ("yes", "1", "true") or (
+        ow is None and (hw.startswith("motorway") or t.get("junction") == "roundabout")) else 0
+
+
 def road_token(road: str) -> tuple[str, bool]:
     """('S5', False) для S5/A2; ('50', True) для DK50."""
     if road.startswith("DK"):
@@ -155,6 +163,7 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
 
     # Проход 1: только дороги (без координат, быстро и без большой памяти)
     raw_ways: list[tuple[str, dict]] = []
+    pool_ways: list[dict] = []  # съезды и дороги без нужного номера: нужны, чтобы пройти развязку, где номер «рвётся»
     max_way = 0
     for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
@@ -165,6 +174,10 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         toks = [x.strip() for x in ref.split(";")] if ref else []
         toks += [x for x in rel_tokens.get(o.id, ()) if x not in toks]
         if not any(tok in main or tok in cross_refs for tok in toks):
+            if hw in POOL_HW:
+                pids = [n.ref for n in o.nodes]
+                if len(pids) >= 2:
+                    pool_ways.append({"id": o.id, "ids": pids, "oneway": _oneway(t, hw), "hw": hw})
             continue
         ids = [n.ref for n in o.nodes]
         if len(ids) < 2:
@@ -172,9 +185,7 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         for tok in toks:
             if tok in cross_refs:
                 cross_nodes[tok].update(ids)
-        ow = t.get("oneway")
-        oneway = -1 if ow == "-1" else 1 if ow in ("yes", "1", "true") or (
-            ow is None and (hw.startswith("motorway") or t.get("junction") == "roundabout")) else 0
+        oneway = _oneway(t, hw)
         for tok in toks:
             if tok in main:
                 raw_ways.append((tok, {"id": o.id, "ids": ids, "oneway": oneway, "hw": hw}))
@@ -197,7 +208,7 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
             places[nm].append((o.location.lat, o.location.lon))
 
     # Проход 3: координаты только тех узлов, из которых состоят нужные дороги
-    need = {n for _, w in raw_ways for n in w["ids"]}
+    need = {n for _, w in raw_ways for n in w["ids"]} | {n for w in pool_ways for n in w["ids"]}
     coord: dict[int, tuple[float, float]] = {}
     for o in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(list(need))):
         if o.location.valid():
@@ -206,7 +217,12 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         nodes = [(i, *coord[i]) for i in w["ids"] if i in coord]
         if len(nodes) >= 2:
             main[tok]["ways"].append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
-    return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places,
+    pool = []
+    for w in pool_ways:
+        nodes = [(i, *coord[i]) for i in w["ids"] if i in coord]
+        if len(nodes) >= 2:
+            pool.append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
+    return {"pool": pool, "main": main, "cross": cross_nodes, "junctions": junctions, "places": places,
             "junction_all": sorted(junction_all), "max_way_id": max_way}
 
 
@@ -308,6 +324,26 @@ def tolerance(m: float, kinds: tuple[str, str], parts: int = 1) -> float:
     return max(0.10 * m, 700.0)
 
 
+def extend_with_pool(ways: list[dict], pool: list[dict], hops: int = 2) -> list[dict]:
+    """Съезды и дороги без нужного номера, которые цепляются за дорогу (до нескольких шагов от неё)."""
+    have = {n for w in ways for n, _, _ in w["nodes"]}
+    taken: list[dict] = []
+    left = pool
+    for _ in range(hops):
+        nxt, grew = [], False
+        for w in left:
+            if any(n in have for n, _, _ in w["nodes"]):
+                taken.append(w)
+                have.update(n for n, _, _ in w["nodes"])
+                grew = True
+            else:
+                nxt.append(w)
+        left = nxt
+        if not grew:
+            break
+    return taken
+
+
 def resolve_run(run: dict, osm: dict) -> dict:
     tok, dk = road_token(run["road"])
     ways = osm["main"][tok]["ways"]
@@ -321,32 +357,48 @@ def resolve_run(run: dict, osm: dict) -> dict:
         osm["main"][tok]["graph"] = build_graph(ways)
     adj, pos = osm["main"][tok]["graph"]
     cat_ways: set[int] = set()
-    results = []
-    for direction in ("forward", "back"):
-        a_txt, b_txt = (run["from"], run["to"]) if direction == "forward" else (run["to"], run["from"])
-        best = None
-        for ka, va in parse_anchor(a_txt):
-            for kb, vb in parse_anchor(b_txt):
-                src, dst = candidates(ka, va, osm, pos), candidates(kb, vb, osm, pos)
-                if not src or not dst:
-                    continue
-                sp = shortest(adj, src, dst)
-                if not sp:
-                    continue
-                err = (0.0 if run["min_m"] <= sp[0] <= run["max_m"] else 1e9) if unchecked else abs(sp[0] - run["m"])
-                if best is None or err < best[0]:
-                    best = (err, sp[0], sp[1], (ka, kb))
-        results.append(best)
-    # принимаем любое направление, где длина сошлась (встречное нужно, когда прямого пути в карте нет)
-    accepted = [(d, r) for d, r in zip(("forward", "back"), results)
-                if r and r[0] <= (0.0 if unchecked else tolerance(run["m"], r[3], run.get("parts", 1)))]
+
+    def solve(adj, pos):
+        results = []
+        for direction in ("forward", "back"):
+            a_txt, b_txt = (run["from"], run["to"]) if direction == "forward" else (run["to"], run["from"])
+            best = None
+            for ka, va in parse_anchor(a_txt):
+                for kb, vb in parse_anchor(b_txt):
+                    src, dst = candidates(ka, va, osm, pos), candidates(kb, vb, osm, pos)
+                    if not src or not dst:
+                        continue
+                    sp = shortest(adj, src, dst)
+                    if not sp:
+                        continue
+                    err = (0.0 if run["min_m"] <= sp[0] <= run["max_m"] else 1e9) if unchecked else abs(sp[0] - run["m"])
+                    if best is None or err < best[0]:
+                        best = (err, sp[0], sp[1], (ka, kb))
+            results.append(best)
+        # принимаем любое направление, где длина сошлась (встречное нужно, когда прямого пути в карте нет)
+        acc = [(d, r) for d, r in zip(("forward", "back"), results)
+               if r and r[0] <= (0.0 if unchecked else tolerance(run["m"], r[3], run.get("parts", 1)))]
+        return results, acc
+
+    results, accepted = solve(adj, pos)
+    extended = False
+    if len(accepted) < 2 and run.get("parts", 1) == 1 and osm.get("pool"):
+        # в одну сторону пути нет: возможно, номер дороги «рвётся» на развязке; добавляем съезды без номера
+        if "graph_ext" not in osm["main"][tok]:
+            osm["main"][tok]["graph_ext"] = build_graph(ways + extend_with_pool(ways, osm["pool"]))
+        adj2, pos2 = osm["main"][tok]["graph_ext"]
+        results2, accepted2 = solve(adj2, pos2)
+        if len(accepted2) > len(accepted):
+            results, accepted, extended = results2, accepted2, True
+            adj, pos = adj2, pos2
     for d, r in accepted:
         cat_ways |= r[2]
     if accepted:
         d0, r0 = accepted[0]
         res["found_m"] = round(r0[1])
         res["status"] = "без проверки" if unchecked else "ок"
-        res["note"] = f"привязка: {r0[3][0]} → {r0[3][1]}" + ("" if d0 == "forward" else " (по встречному направлению)")
+        res["note"] = f"привязка: {r0[3][0]} → {r0[3][1]}" + ("" if d0 == "forward" else " (по встречному направлению)") + \
+            ("; через съезды развязки" if extended else "")
         if len(accepted) == 2:
             res["note"] += "; обратное направление найдено"
     else:
