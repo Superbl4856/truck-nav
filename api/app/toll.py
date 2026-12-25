@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -126,6 +127,7 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     total = 0.0
     unverified_km = 0.0
 
+    free_fast: list = []  # диагностика: автомагистрали и экспресс-дороги, не найденные в списке платных
     gap = True  # между участками был неплатный отрезок (или это начало маршрута)
     for e in edges:
         km = float(e.get("length", 0))
@@ -137,6 +139,8 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
             unverified_km += km
         else:
             gap = True
+            if any(re.fullmatch(r"[AS]\d+", str(n).replace(" ", "")) for n in (e.get("names") or [])):
+                free_fast.append((e.get("names"), way_id, km))
             continue
         names = tuple(e.get("names") or [])
         cost = km * rates[cat]
@@ -167,6 +171,13 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     result["total"] = round(total, 2)
     result["toll_distance_km"] = round(sum(s["km"] for s in sections), 2)
 
+    if free_fast:
+        tot = sum(k for _, _, k in free_fast)
+        ids = ", ".join(sorted({str(w) for _, w, _ in free_fast})[:8])
+        nm = ", ".join(sorted({str(n) for ns, _, _ in free_fast for n in ns})[:4])
+        warnings.append(
+            f"Диагностика: {tot:.1f} км дорог {nm} не найдены в списке платных e-TOLL "
+            f"(справочник: {len(toll_ways)} отрезков). Номера отрезков карты: {ids}.")
     if unverified_km > 0:
         warnings.append(
             f"{unverified_km:.1f} км помечены платными по карте, но отсутствуют в списке "
