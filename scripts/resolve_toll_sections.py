@@ -155,8 +155,10 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
 
     # Проход 1: только дороги (без координат, быстро и без большой памяти)
     raw_ways: list[tuple[str, dict]] = []
+    max_way = 0
     for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
+        max_way = max(max_way, o.id)
         hw, ref = t.get("highway"), t.get("ref")
         if hw not in ROAD_HW:
             continue
@@ -205,7 +207,7 @@ def read_osm(pbf: str, runs: list[dict]) -> dict:
         if len(nodes) >= 2:
             main[tok]["ways"].append({"id": w["id"], "nodes": nodes, "oneway": w["oneway"], "hw": w["hw"]})
     return {"main": main, "cross": cross_nodes, "junctions": junctions, "places": places,
-            "junction_all": sorted(junction_all)}
+            "junction_all": sorted(junction_all), "max_way_id": max_way}
 
 
 def build_graph(ways: list[dict]):
@@ -419,7 +421,8 @@ def main(argv=None) -> int:
         print(f"Не сошлось: {len(bad)} цепочек. Они НЕ окрашены (см. отчёт в {args.out}).")
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"source": doc.get("source"), "effective": doc.get("effective"),
-                   "official_total_m": tot_m, "resolved_m": ok_m, "ways": ways_out, "report": report},
+                   "official_total_m": tot_m, "resolved_m": ok_m, "max_way_id": osm.get("max_way_id"),
+                   "ways": ways_out, "report": report},
                   f, ensure_ascii=False, separators=(",", ":"))
     return 0
 

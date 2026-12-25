@@ -78,7 +78,8 @@ def load_toll_ways(ways_path: str, overrides_path: str | None = None, extra_path
             if miss > 0:
                 warnings.append(
                     f"Платные участки из официального списка e-TOLL найдены на карте не полностью: "
-                    f"{ex['resolved_m'] / 1000:.0f} из {ex['official_total_m'] / 1000:.0f} км. "
+                    f"{ex['resolved_m'] / 1000:.0f} из {ex['official_total_m'] / 1000:.0f} км "
+                    f"(самый новый отрезок карты в сверке: {ex.get('max_way_id')}). "
                     f"Остальное смотрите в отчёте data/toll_network.json.")
     else:
         warnings.append(
@@ -172,12 +173,14 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     result["toll_distance_km"] = round(sum(s["km"] for s in sections), 2)
 
     if free_fast:
-        tot = sum(k for _, _, k in free_fast)
-        ids = ", ".join(sorted({str(w) for _, w, _ in free_fast})[:8])
-        nm = ", ".join(sorted({str(n) for ns, _, _ in free_fast for n in ns})[:4])
-        warnings.append(
-            f"Диагностика: {tot:.1f} км дорог {nm} не найдены в списке платных e-TOLL "
-            f"(справочник: {len(toll_ways)} отрезков). Номера отрезков карты: {ids}.")
+        by: dict[str, list] = {}
+        for ns, w, k in free_fast:
+            ref = next(str(n).replace(" ", "") for n in ns if re.fullmatch(r"[AS]\d+", str(n).replace(" ", "")))
+            by.setdefault(ref, []).append((w, k))
+        for ref, lst in sorted(by.items()):
+            ids = ", ".join(str(w) for w in sorted({w for w, _ in lst})[:12])
+            warnings.append(f"Диагностика {ref}: {sum(k for _, k in lst):.1f} км не найдены в списке платных "
+                            f"(справочник {len(toll_ways)} отрезков). Отрезки карты: {ids}.")
     if unverified_km > 0:
         warnings.append(
             f"{unverified_km:.1f} км помечены платными по карте, но отсутствуют в списке "
