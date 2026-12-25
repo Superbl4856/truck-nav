@@ -251,6 +251,12 @@ def candidates(kind: str, val: str, osm: dict, pos: dict) -> set[int]:
             n = nearest(pos, pt, 3000)
             if n is not None:
                 out.add(n)
+    if not out:  # «граница города»: центр города может быть дальше от дороги; длина всё равно проверяется
+        for v in variants(val):
+            for pt in osm["places"].get(v, []):
+                n = nearest(pos, pt, 9000)
+                if n is not None:
+                    out.add(n)
     return out
 
 
@@ -295,6 +301,8 @@ def shortest(adj, sources: set[int], targets: set[int]):
 def tolerance(m: float, kinds: tuple[str, str]) -> float:
     if "place" in kinds:
         return max(0.15 * m, 2500.0)
+    if kinds == ("junction", "junction"):  # официальная длина считается между осями развязок, на карте узлы стоят иначе
+        return max(0.30 * m, 1200.0)
     return max(0.10 * m, 700.0)
 
 
@@ -327,30 +335,36 @@ def resolve_run(run: dict, osm: dict) -> dict:
                 if best is None or err < best[0]:
                     best = (err, sp[0], sp[1], (ka, kb))
         results.append(best)
-        if best and best[0] <= (0.0 if unchecked else tolerance(run["m"], best[3])):
-            cat_ways |= best[2]
-            if direction == "forward":
-                res["found_m"] = round(best[1])
-                res["status"] = "без проверки" if unchecked else "ок"
-                res["note"] = f"привязка: {best[3][0]} → {best[3][1]}"
+    # принимаем любое направление, где длина сошлась (встречное нужно, когда прямого пути в карте нет)
+    accepted = [(d, r) for d, r in zip(("forward", "back"), results)
+                if r and r[0] <= (0.0 if unchecked else tolerance(run["m"], r[3]))]
+    for d, r in accepted:
+        cat_ways |= r[2]
+    if accepted:
+        d0, r0 = accepted[0]
+        res["found_m"] = round(r0[1])
+        res["status"] = "без проверки" if unchecked else "ок"
+        res["note"] = f"привязка: {r0[3][0]} → {r0[3][1]}" + ("" if d0 == "forward" else " (по встречному направлению)")
+        if len(accepted) == 2:
+            res["note"] += "; обратное направление найдено"
+    else:
+        best = results[0] or results[1]
+        if best:
+            res["found_m"] = round(best[1])
+            res["status"] = "проверить"
+            res["note"] = f"длина не сошлась (официально {run['m']} м), участок не окрашен"
+        else:
+            a_txt, b_txt = run["from"], run["to"]
+            a_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(a_txt))
+            b_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(b_txt))
+            if a_ok and b_ok:
+                res["note"] = "оба конца найдены, но пути между ними по дороге нет (разрыв в карте)"
             else:
-                res["note"] = (res["note"] + "; " if res["note"] else "") + "обратное направление найдено"
-        elif direction == "forward":
-            if best:
-                res["found_m"] = round(best[1])
-                res["status"] = "проверить"
-                res["note"] = f"длина не сошлась (официально {run['m']} м), участок не окрашен"
-            else:
-                a_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(a_txt))
-                b_ok = any(candidates(k, v, osm, pos) for k, v in parse_anchor(b_txt))
-                if a_ok and b_ok:
-                    res["note"] = "оба конца найдены, но пути между ними по дороге нет (разрыв в карте)"
-                else:
-                    res["note"] = ("не найдено начало: " + explain(a_txt, osm, pos) if not a_ok else "") + \
-                                  ("; " if not a_ok and not b_ok else "") + \
-                                  ("не найден конец: " + explain(b_txt, osm, pos) if not b_ok else "")
-    if res["status"] in ("ок", "без проверки") and not dk and results[1] is None:
-        res["note"] += "; обратное направление не найдено"
+                res["note"] = ("не найдено начало: " + explain(a_txt, osm, pos) if not a_ok else "") + \
+                              ("; " if not a_ok and not b_ok else "") + \
+                              ("не найден конец: " + explain(b_txt, osm, pos) if not b_ok else "")
+    if res["status"] in ("ок", "без проверки") and not dk and len(accepted) == 1:
+        res["note"] += "; вторая проезжая часть не найдена"
     res["ways"] = cat_ways
     return res
 

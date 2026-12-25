@@ -165,3 +165,20 @@ def test_intermediate_junctions_of_a_failed_chain_are_found(tmp_path):
     d = json.loads(out.read_text("utf-8"))
     st = {r["to"]: r["status"] for r in d["report"]}
     assert st["Węzeł Srodek"] == "ок"
+
+
+def test_reverse_direction_accepted_when_forward_has_no_path(tmp_path):
+    osm = tmp_path / "t.osm"; osm.write_text(_osm(), "utf-8")
+    secs = tmp_path / "s.json"
+    # в списке участок записан «Beta → Alfa», а попутная проезжая часть идёт Alfa → Beta
+    secs.write_text(json.dumps({"sections": [
+        {"road": "S99", "from": "Węzeł Beta", "to": "Węzeł Alfa", "m": 2740}]}), "utf-8")
+    out = tmp_path / "o.json"
+    rs.main([str(osm), str(secs), str(out)])
+    d = json.loads(out.read_text("utf-8"))
+    assert d["report"][0]["status"] == "ок"
+    assert d["resolved_m"] == 2740 and d["ways"]
+
+
+def test_junction_pair_has_wider_tolerance():
+    assert rs.tolerance(6727, ("junction", "junction")) > rs.tolerance(6727, ("cross", "cross"))
