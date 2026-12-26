@@ -54,6 +54,7 @@ def read_all(pbf: str, wanted: set[str], cross_refs: set[str]) -> dict:
                     rel_tok[w].add(r)
 
     ways: dict[int, dict] = {}
+    mt: dict[int, dict] = {}
     for o in osmium.FileProcessor(pbf, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway")):
         t = o.tags
         hw = t.get("highway")
@@ -63,13 +64,18 @@ def read_all(pbf: str, wanted: set[str], cross_refs: set[str]) -> dict:
         toks = [x.strip() for x in ref.split(";") if x.strip()]
         rtoks = sorted(rel_tok.get(o.id, ()))
         alltok = set(toks) | set(rtoks)
-        if hw not in MT and not any(x in wanted or x in cross_refs for x in alltok):
+        is_road = any(x in wanted or x in cross_refs for x in alltok)  # номер или relation — из списка e-TOLL
+        if hw not in MT and not is_road:
             continue
         ids = [n.ref for n in o.nodes]
         if len(ids) < 2:
             continue
-        ways[o.id] = {"id": o.id, "hw": hw, "ref": ref, "rel_ref": rtoks, "name": t.get("name", ""),
-                      "oneway": rs._oneway(t, hw), "ids": ids, "toks": alltok}
+        w = {"id": o.id, "hw": hw, "ref": ref, "rel_ref": rtoks, "name": t.get("name", ""),
+             "oneway": rs._oneway(t, hw), "ids": ids, "own_toks": set(toks), "rel_toks": set(rtoks), "toks": alltok}
+        if is_road:
+            ways[o.id] = w          # ТОЛЬКО эти отрезки попадают в графы конкретных дорог (S5, S6, S7 ...)
+        if hw in MT:
+            mt[o.id] = w            # общий пул автомагистралей/скоростных: лишь для поиска альтернатив и справки
 
     junctions, places = [], []
     for o in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.KeyFilter("highway", "place")):
@@ -84,15 +90,17 @@ def read_all(pbf: str, wanted: set[str], cross_refs: set[str]) -> dict:
             places.append({"id": o.id, "name": nm, "kind": t.get("place"), "lat": o.location.lat,
                            "lon": o.location.lon})
 
-    need = {n for w in ways.values() for n in w["ids"]}
+    need = {n for w in list(ways.values()) + list(mt.values()) for n in w["ids"]}
     coord: dict[int, tuple[float, float]] = {}
     for o in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(list(need))):
         if o.location.valid():
             coord[o.id] = (o.location.lat, o.location.lon)
-    for w in ways.values():
+    for w in {**mt, **ways}.values():
         w["nodes"] = [(i, *coord[i]) for i in w["ids"] if i in coord]
     ways = {k: w for k, w in ways.items() if len(w["nodes"]) >= 2}
-    return {"ways": ways, "junctions": junctions, "places": places, "relations": relations}
+    mt = {k: w for k, w in mt.items() if len(w["nodes"]) >= 2}
+    return {"ways": ways, "mt": mt, "all": {**mt, **ways}, "junctions": junctions, "places": places,
+            "relations": relations}
 
 
 # ---------------------------------------------------------------- графы
@@ -143,7 +151,7 @@ class Graph:
 
 
 def path(g: Graph, a: int, b: int):
-    """Кратчайший путь a→b: (длина, [way id по порядку]) или None."""
+    """Кратчайший путь a→b: (длина, [way id по порядку без повторов], {way id: метров пути по нему}) или None."""
     heap = [(0.0, a)]
     best = {a: 0.0}
     prev: dict[int, tuple[int, int]] = {}
@@ -152,11 +160,14 @@ def path(g: Graph, a: int, b: int):
         if d > best.get(u, 1e18):
             continue
         if u == b:
-            seq, cur = [], b
+            seq, per, cur = [], defaultdict(float), b
             while cur in prev:
-                cur, w = prev[cur]
-                seq.append(w)
-            return d, seq[::-1]
+                p, w = prev[cur]
+                per[w] += rs.dist_m(g.pos[p], g.pos[cur])
+                if not seq or seq[-1] != w:
+                    seq.append(w)
+                cur = p
+            return d, seq[::-1], dict(per)
         for v, w, wid in g.adj.get(u, ()):
             nd = d + w
             if nd < best.get(v, 1e18):
@@ -213,7 +224,8 @@ def build_index(osm: dict) -> dict:
 # ---------------------------------------------------------------- анализ участка
 def graph_for(tok: str, osm: dict, cache: dict) -> Graph:
     if tok not in cache:
-        cache[tok] = Graph([w for w in osm["ways"].values() if tok in w["toks"]])
+        # только отрезки с ref этой дороги или состоящие в её relation; общий пул motorway/trunk сюда не попадает
+        cache[tok] = Graph([w for w in osm["ways"].values() if tok in w["own_toks"] or tok in w["rel_toks"]])
     return cache[tok]
 
 
@@ -282,15 +294,24 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
             row.update(verdict="НЕТ ПУТИ", why="кусок дороги связан, но в разрешённом направлении (односторонняя) пути нет")
         row["any_ref"] = any_ref_try(sec, osm, idx, any_g, cross_nodes)
         return row
-    lab, (d, seq) = min(res, key=lambda x: abs(x[1][0] - sec["m"]))
+    lab, (d, seq, per) = min(res, key=lambda x: abs(x[1][0] - sec["m"]))
     row["found_m"] = round(d)
     row["pct"] = round(100 * d / sec["m"], 1)
     refs = Counter()
     for wid in seq:
-        w = osm["ways"][wid]
-        refs[(w["ref"] or "-") + ("/rel:" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
+        w = osm["all"][wid]
+        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
     row["refs_on_path"] = "; ".join(f"{k}×{v}" for k, v in refs.most_common(4))
     row["dir"] = lab
+    own_m = rel_m = 0.0
+    for wid in seq:  # по какому признаку отрезок принадлежит дороге: свой ref или только relation
+        w = osm["all"][wid]
+        ln = per[wid]
+        if tok in w["own_toks"]:
+            own_m += ln
+        else:
+            rel_m += ln
+    row["membership"] = f"свой ref={tok}: {own_m / 1000:.2f} км; только по relation {tok}: {rel_m / 1000:.2f} км"
     bad = []
     if abs(d - sec["m"]) / sec["m"] > LEN_OK:
         bad.append(f"длина {row['pct']}% от официальной")
@@ -333,9 +354,7 @@ def gap_info(g: Graph, a: int, b: int, osm: dict) -> str:
 
 def nearby_ways(osm: dict, pt, r: float) -> str:
     out = Counter()
-    for w in osm["ways"].values():
-        if w["hw"] not in MT:
-            continue
+    for w in osm["mt"].values():
         if any(rs.dist_m((la, lo), pt) <= r for _, la, lo in w["nodes"]):
             out[f'{w["hw"]} ref={w["ref"] or "-"} name={w["name"] or "-"} #{w["id"]}'] += 1
     return "; ".join(list(out)[:6])
@@ -343,21 +362,23 @@ def nearby_ways(osm: dict, pt, r: float) -> str:
 
 def any_ref_try(sec: dict, osm: dict, idx: dict, any_g: Graph, cross_nodes: dict) -> str:
     """Тот же участок, но по ЛЮБЫМ автомагистралям и скоростным дорогам (без проверки номера)."""
-    A = anchor_report(sec["from"], any_g, osm, idx, cross_nodes)["best"]
-    B = anchor_report(sec["to"], any_g, osm, idx, cross_nodes)["best"]
+    A = [c for c in anchor_report(sec["from"], any_g, osm, idx, cross_nodes)["cands"] if c["node"] is not None][:6]
+    B = [c for c in anchor_report(sec["to"], any_g, osm, idx, cross_nodes)["cands"] if c["node"] is not None][:6]
     if not A or not B:
         return "по любым дорогам тоже не найдено начало/конец"
     best = None
-    for s, t in ((A["node"], B["node"]), (B["node"], A["node"])):
-        p = path(any_g, s, t)
-        if p and (best is None or abs(p[0] - sec["m"]) < abs(best[0] - sec["m"])):
-            best = p
+    for ca in A:
+        for cb in B:
+            for s, t in ((ca["node"], cb["node"]), (cb["node"], ca["node"])):
+                p = path(any_g, s, t)
+                if p and (best is None or abs(p[0] - sec["m"]) < abs(best[0] - sec["m"])):
+                    best = p
     if not best:
         return "по любым дорогам пути нет"
     refs = Counter()
     for wid in best[1]:
-        w = osm["ways"][wid]
-        refs[(w["ref"] or "-") + ("/rel:" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
+        w = osm["all"][wid]
+        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
     return (f"по любым дорогам путь {round(best[0])} м = {100 * best[0] / sec['m']:.0f}% официальной; номера дорог на пути: "
             + "; ".join(f"{k}×{v}" for k, v in refs.most_common(5)))
 
@@ -377,9 +398,10 @@ def section_block(row: dict) -> list[str]:
          f'расстояние привязки: начало {row["snap_a"]} м, конец {row["snap_b"]} м',
          f'    ВЕРДИКТ: {row["verdict"]}. {row["why"]}']
     if row.get("refs_on_path"):
-        L.append(f'    номера дорог (ref) на найденном пути: {row["refs_on_path"]}')
+        L.append(f'    на найденном пути (граф дороги {row["road"]}): {row["refs_on_path"]}')
+        L.append(f'    принадлежность дороге: {row.get("membership", "")}')
     if row.get("any_ref"):
-        L.append(f'    проверка по любым дорогам: {row["any_ref"]}')
+        L.append(f'    СПРАВКА (общий граф всех автомагистралей, на вердикт не влияет): {row["any_ref"]}')
     for lab, key in (("начало", "A"), ("конец", "B")):
         if key in row:
             L.append(f"    {lab}:")
@@ -399,15 +421,15 @@ def tricity_inventory(osm: dict) -> list[str]:
         L.append(f'  {j["name"] or "(без названия)":32} | ref={j["ref"] or "-":6} | {j["lat"]:.5f},{j["lon"]:.5f} | {near}')
     L += ["", "Дороги motorway/trunk (с съездами) в районе, сгруппировано по (тип, ref, название): отрезков и километров"]
     agg: dict[tuple, list] = defaultdict(lambda: [0, 0.0, set()])
-    for w in osm["ways"].values():
-        if w["hw"] not in MT or not any(in_tricity(la, lo) for _, la, lo in w["nodes"][:: max(1, len(w["nodes"]) // 3)]):
+    for w in osm["mt"].values():
+        if not any(in_tricity(la, lo) for _, la, lo in w["nodes"][:: max(1, len(w["nodes"]) // 3)]):
             continue
-        k = (w["hw"], w["ref"] or "-", w["name"] or "-", ",".join(w["rel_ref"]) or "-")
+        k = (w["hw"], w["ref"] or "-", w["name"] or "-", ",".join(w["rel_ref"]) or "-")  # ref отрезка и ref relation — раздельно
         agg[k][0] += 1
         agg[k][1] += sum(rs.dist_m((a[1], a[2]), (b[1], b[2])) for a, b in zip(w["nodes"], w["nodes"][1:])) / 1000
         agg[k][2].add(w["id"])
     for k, v in sorted(agg.items(), key=lambda x: (x[0][1], -x[1][1])):
-        L.append(f"  {k[0]:14} ref={k[1]:10} rel_ref={k[3]:8} name={k[2][:40]:40} отрезков {v[0]:4}, {v[1]:6.1f} км  "
+        L.append(f"  {k[0]:14} ref отрезка={k[1]:10} ref relation={k[3]:8} name={k[2][:40]:40} отрезков {v[0]:4}, {v[1]:6.1f} км  "
                  f"(id: {', '.join(map(str, sorted(v[2])[:5]))})")
     L += ["", "Маршруты-отношения route=road с номерами S6, S7, S1, A1 (все в Польше):"]
     for r in osm["relations"]:
@@ -436,7 +458,7 @@ def main(argv=None) -> int:
         for t in w["toks"]:
             if t in cross:
                 cross_nodes[t].update(n for n, _, _ in w["nodes"])
-    any_g = Graph([w for w in osm["ways"].values() if w["hw"] in MT])
+    any_g = Graph(list(osm["mt"].values()))  # общий граф: только для справки «что есть рядом», вердикт по нему не выставляется
     cache: dict = {}
     rows = []
     for i, s in enumerate(secs, 1):
@@ -446,7 +468,7 @@ def main(argv=None) -> int:
 
     os.makedirs(outdir, exist_ok=True)
     cols = ["road", "from", "to", "official_m", "found_m", "pct", "straight_m", "snap_a", "snap_b", "match_a", "match_b",
-            "refs_on_path", "verdict", "why", "any_ref"]
+            "refs_on_path", "membership", "verdict", "why", "any_ref"]
     with open(os.path.join(outdir, "toll_diagnostics_sections.csv"), "w", encoding="utf-8-sig", newline="") as f:
         wr = csv.writer(f, delimiter=";")
         wr.writerow(cols)

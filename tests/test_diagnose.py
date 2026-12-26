@@ -16,6 +16,74 @@ def _run(tmp_path, sections, osm_text=None):
     return out
 
 
+def _rows(out):
+    import csv
+    with open(out / "toll_diagnostics_sections.csv", encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def _line_osm(roads: dict, extra: str = "") -> str:
+    """Тестовая карта: каждая дорога — прямая линия с развязками. roads = {ref: (lat, [(имя, индекс узла)], relation?)}."""
+    nodes, ways, nid, wid = [], [], 1000, 5000
+    for ref, (lat, junctions, in_rel_only) in roads.items():
+        ids = []
+        for k in range(11):  # 11 узлов, шаг 0.01 градуса долготы = ~685 м
+            nid += 1
+            tag = ""
+            for nm, idx in junctions:
+                if idx == k:
+                    tag = f'<tag k="highway" v="motorway_junction"/><tag k="name" v="{nm}"/>'
+            nodes.append(f'<node id="{nid}" lat="{lat}" lon="{20 + 0.01 * k}">{tag}</node>')
+            ids.append(nid)
+        wid += 1
+        t = '<tag k="highway" v="motorway"/><tag k="oneway" v="yes"/>' + ("" if in_rel_only else f'<tag k="ref" v="{ref}"/>')
+        ways.append(f'<way id="{wid}">' + "".join(f'<nd ref="{i}"/>' for i in ids) + t + "</way>")
+    return '<?xml version="1.0"?><osm version="0.6">' + "".join(nodes) + "".join(ways) + extra + "</osm>"
+
+
+def test_road_graph_contains_only_that_roads_segments(tmp_path):
+    """Граф S6 не должен подбирать отрезки S7, даже если они геометрически соединяют концы."""
+    # S6 порвана: Alfa (узел 1) на одном куске... у неё нет узла Beta; рядом лежит S7 с обоими названиями
+    text = _line_osm({"S6": (52.0, [("Alfa", 1)], False), "S7": (52.2, [("Alfa", 1), ("Beta", 6)], False)})
+    out = _run(tmp_path, [{"road": "S6", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 3425}], text)
+    r = _rows(out)[0]
+    assert r["verdict"] != "ОК" and r["verdict"] == "НЕТ НАЗВАНИЯ"   # S7-развязка Beta не засчитывается для S6
+    assert "СПРАВКА" in (out / "toll_diagnostics.txt").read_text("utf-8") or r["any_ref"]
+    assert "S7" in r["any_ref"]        # а в справочном общем графе альтернатива показана, но вердикт не ОК
+
+
+def test_alternative_graph_never_gives_ok(tmp_path):
+    text = _line_osm({"S6": (52.0, [("Alfa", 1)], False), "S7": (52.2, [("Alfa", 1), ("Beta", 6)], False)})
+    out = _run(tmp_path, [{"road": "S6", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 3425}], text)
+    assert all(r["verdict"] != "ОК" for r in _rows(out))
+
+
+def test_relation_membership_is_reported_separately(tmp_path):
+    """Отрезок без своего ref, но в relation S6: берётся в граф S6, а в отчёте помечен «только по relation»."""
+    nodes_ids = "".join(f'<member type="way" ref="5001" role=""/>' for _ in range(1))
+    rel = f'<relation id="900"><tag k="type" v="route"/><tag k="route" v="road"/><tag k="ref" v="S6"/>{nodes_ids}</relation>'
+    text = _line_osm({"S6": (52.0, [("Alfa", 1), ("Beta", 6)], True)}, rel)
+    out = _run(tmp_path, [{"road": "S6", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 3425}], text)
+    r = _rows(out)[0]
+    assert r["verdict"] == "ОК"
+    assert "только по relation S6: 3.4" in r["membership"] and "свой ref=S6: 0.00" in r["membership"]
+
+
+def test_known_roads_s5_s6_s7_in_one_map(tmp_path):
+    """Три дороги в одной карте: у каждой свой граф и свои развязки, без перемешивания."""
+    text = _line_osm({
+        "S5": (52.0, [("Nowe Marzy", 1), ("Swiecie", 6)], False),
+        "S6": (52.1, [("Gdynia Port", 1), ("Gdynia Chwarzno", 6)], False),
+        "S7": (52.2, [("Gdansk Lipce", 1), ("Gdansk Port", 6)], False)})
+    out = _run(tmp_path, [
+        {"road": "S5", "from": "Węzeł Nowe Marzy", "to": "Węzeł Swiecie", "m": 3425},
+        {"road": "S6", "from": "Węzeł Gdynia Port", "to": "Węzeł Gdynia Chwarzno", "m": 3425},
+        {"road": "S7", "from": "Węzeł Gdansk Lipce", "to": "Węzeł Gdansk Port", "m": 3425},
+        {"road": "S6", "from": "Węzeł Gdansk Lipce", "to": "Węzeł Gdansk Port", "m": 3425},  # чужие развязки
+    ], text)
+    assert [r["verdict"] for r in _rows(out)] == ["ОК", "ОК", "ОК", "НЕТ НАЗВАНИЯ"]
+
+
 def test_diagnostics_report_files_and_verdicts(tmp_path):
     out = _run(tmp_path, [
         {"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740},
@@ -25,16 +93,14 @@ def test_diagnostics_report_files_and_verdicts(tmp_path):
     txt = (out / "toll_diagnostics.txt").read_text("utf-8")
     csv_text = (out / "toll_diagnostics_sections.csv").read_text("utf-8-sig")
     assert "НЕТ НАЗВАНИЯ" in txt and "Gamma" in txt
-    rows = [r.split(";") for r in csv_text.strip().splitlines()[1:]]
-    verdicts = [r[12] for r in rows]
+    verdicts = [r["verdict"] for r in _rows(out)]
     assert verdicts[0] == "ОК" and verdicts[1] == "НЕТ НАЗВАНИЯ" and verdicts[2] == "СОМНИТЕЛЬНО"
     assert (out / "toll_diagnostics_junctions.csv").exists()
 
 
 def test_diagnostics_does_not_accept_half_length(tmp_path):
     out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 5480}])  # найдено ~2740 = 50%
-    rows = (out / "toll_diagnostics_sections.csv").read_text("utf-8-sig").strip().splitlines()[1:]
-    assert rows[0].split(";")[12] == "СОМНИТЕЛЬНО"
+    assert _rows(out)[0]["verdict"] == "СОМНИТЕЛЬНО"
 
 
 def test_gap_is_reported_with_distance(tmp_path):
