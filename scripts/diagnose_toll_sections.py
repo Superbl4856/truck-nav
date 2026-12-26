@@ -164,7 +164,7 @@ class Graph:
         return bid, (best if bid is not None else None)
 
 
-def path(g: Graph, a: int, b: int):
+def path(g: Graph, a: int, b: int, limit: float | None = None):
     """Кратчайший путь a→b: (длина, [way id по порядку без повторов], {way id: метров пути по нему}) или None."""
     heap = [(0.0, a)]
     best = {a: 0.0}
@@ -173,6 +173,8 @@ def path(g: Graph, a: int, b: int):
         d, u = heapq.heappop(heap)
         if d > best.get(u, 1e18):
             continue
+        if limit is not None and d > limit:
+            return None
         if u == b:
             seq, per, cur = [], defaultdict(float), b
             while cur in prev:
@@ -359,9 +361,9 @@ def gate(rep: dict, g: Graph, refs: list, tok: str = "", nodeways: dict | None =
             continue
         pos = g.pos[c["node"]]
         e["road_lat"], e["road_lon"] = pos
-        if c["kind"] == "place" and c["cls"] != "точное":
+        if c["kind"] == "place" and c["cls"] not in ("точное", "без города"):
             e.update(status="отклонён", gated=True,
-                     reason=f"населённый пункт допускается только по точному названию (здесь: {c['cls']})")
+                     reason=f"населённый пункт допускается только по точному названию или названию без города (здесь: {c['cls']})")
             continue
         ws = (nodeways or {}).get(c.get("osm_id")) if c["kind"] == "junction" else None
         if ws and c["osm_id"] not in g.pos and all(w["ref"] and tok not in w["toks"] for w in ws):
@@ -418,11 +420,108 @@ def choose_pair(g: Graph, la: list, lb: list, m: float) -> dict:
         for _, ca, cb, _, d in cand[1:]:
             if abs(d - m) / m <= LEN_OK and (rs.dist_m(g.pos[ca["node"]], pa) > AMBIG_M or
                                             rs.dist_m(g.pos[cb["node"]], pb) > AMBIG_M):
-                out["alts"].append((ca, cb, d))
+                out["alts"].append((ca, cb, d, res))
     return out
 
 
-def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any_g: Graph, ctx: dict, i: int) -> dict:
+def graph_probe(sec: dict, row: dict, osm: dict, cache: dict, any_g: Graph, ctx: dict, top: int = 4) -> dict:
+    """Проверка дорожного графа НЕЗАВИСИМО от успешности привязки: берём ВСЕ найденные объекты обоих концов (в том числе
+    отклонённые), ищем пары, у которых прямая не превышает допустимую, и смотрим, лежат ли они в одной связной части дороги.
+    Итог: причина проблемы — привязка названий или реальное отсутствие соединения дорожной сети."""
+    tok = rs.road_token(sec["road"])[0]
+    g = graph_for(tok, osm, cache)
+    m = sec["m"]
+    pts = []
+    for key in ("A", "B"):
+        seen, lst = set(), []
+        for e in row.get(key, {}).get("log", ()):
+            if e.get("node") is not None and e["node"] not in seen:
+                seen.add(e["node"])
+                lst.append(e)
+        pts.append(lst)
+    out = {"lines": [], "cause": "", "pairs": 0}
+    if not pts[0] or not pts[1]:
+        out["cause"] = "ПРИВЯЗКА: у одного из концов нет ни одного объекта рядом с дорогой, граф проверить не по чему"
+        out["lines"].append("   " + out["cause"])
+        return out
+    combos = []
+    for x in pts[0][:10]:
+        for y in pts[1][:10]:
+            st = rs.dist_m(g.pos[x["node"]], g.pos[y["node"]])
+            combos.append((abs(st - m), st, x, y))
+    combos.sort(key=lambda c: c[0])
+    inside = [c for c in combos if c[1] <= PAIR_K * m + PAIR_ADD]
+    out["pairs"] = len(inside)
+    use = inside[:top] or combos[:2]
+    connected = disconnected = 0
+    for _, st, x, y in use:
+        cx, cy = g.comp[x["node"]] == g.comp[y["node"]], None
+        ws = lambda e: "; ".join(desc_way(g.byid[w]) for w in sorted(g.nw[e["node"]])[:3])
+        L = [f'   пара: начало «{x["name"]}» id={x.get("osm_id")} {x["lat"]:.5f},{x["lon"]:.5f} (до дороги {round(x["snap"])} м, отрезок {ws(x)}) ↔ '
+             f'конец «{y["name"]}» id={y.get("osm_id")} {y["lat"]:.5f},{y["lon"]:.5f} (до дороги {round(y["snap"])} м, отрезок {ws(y)}); '
+             f'прямая {round(st)} м при официальной {m} м' + ("" if st <= PAIR_K * m + PAIR_ADD else " — ВНЕ допустимого")]
+        if cx:
+            connected += 1
+            L.append("      граф дороги: обе точки в одной связной части (разрыва между ними нет)")
+        else:
+            gap = gap_info(g, x["node"], y["node"], osm, any_g)
+            if gap and gap["dist"] <= GAP_MAX_M and gap["between"]:
+                disconnected += 1
+                L.append(f'      граф дороги: РАЗНЫЕ части; {gap["text"]}')
+            else:
+                L.append("      граф дороги: разные части, подтверждённого разрыва нет: " + (gap["text_far"] if gap else "тупиковые концы рядом не найдены"))
+        out["lines"] += L
+    if connected:
+        out["cause"] = "ПРИВЯЗКА / НАПРАВЛЕНИЕ: между найденными объектами дорога связна, отказ вызван выбором точек или односторонним движением, а не обрывом сети"
+    elif disconnected:
+        out["cause"] = "СЕТЬ: все допустимые пары лежат в несвязанных частях, подтверждён обрыв дороги в OSM"
+    elif inside:
+        out["cause"] = "не ясно: части дороги не связаны, но подтверждённого зазора нет (концы далеко или не между точками)"
+    else:
+        out["cause"] = "ПРИВЯЗКА: ни одна пара найденных объектов географически не подходит под официальную длину"
+    out["lines"].append("   ПРИЧИНА: " + out["cause"])
+    return out
+
+
+def real_alternatives(raw: list, a: dict, b: dict, g: Graph, osm: dict, tok: str):
+    """Настоящие альтернативы выбранной паре. Не считается альтернативой: путь, большая часть которого идёт не по отрезкам
+    с собственным ref этой дороги; вариант с «похожим» названием, когда выбрано более точное. Возвращает (годные, отброшенные)."""
+    good, off = [], []
+    pa, pb = g.pos[a["node"]], g.pos[b["node"]]
+    for ca, cb, d, res in raw:
+        lab, (dl, seq, per) = min(res, key=lambda x: abs(x[1][0] - d))
+        own_m = sum(ln for wid, ln in per.items() if tok in osm["all"][wid]["own_toks"])
+        refs = Counter()
+        for wid, ln in per.items():
+            w = osm["all"][wid]
+            refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += ln
+        rels = sorted({r for wid in seq for r in osm["all"][wid].get("rel_ids", ())})
+        text = (f'начало «{ca["name"]}» id={ca.get("osm_id")} {ca["lat"]:.5f},{ca["lon"]:.5f} / конец «{cb["name"]}» id={cb.get("osm_id")} '
+                f'{cb["lat"]:.5f},{cb["lon"]:.5f}: путь {round(d)} м; дороги на пути: '
+                + "; ".join(f"{k} {v / 1000:.2f} км" for k, v in refs.most_common(3)) + f"; relation: {rels or '-'}; "
+                f'сдвиг от выбранного: начало {round(rs.dist_m(g.pos[ca["node"]], pa))} м, конец {round(rs.dist_m(g.pos[cb["node"]], pb))} м; '
+                "подходит потому, что длина пути в пределах ±10% и точки привязаны на этой же дороге")
+        item = {"ca": ca, "cb": cb, "d": d, "text": text}
+        if own_m < 0.9 * dl:
+            item["why_off"] = f"только {100 * own_m / max(dl, 1):.0f}% пути идёт по отрезкам с собственным ref {tok}"
+            off.append(item)
+        elif ca["cls"].startswith("похожее") or cb["cls"].startswith("похожее"):
+            item["why_off"] = "название только «похожее»"
+            off.append(item)
+        else:
+            good.append(item)
+    return good, off
+
+
+def analyse(sec, osm, idx, cache, cross_nodes, any_g, ctx, i) -> dict:
+    row = _analyse(sec, osm, idx, cache, cross_nodes, any_g, ctx, i)
+    if row["verdict"] in ("НЕТ ПРИВЯЗКИ", "НЕТ ПУТИ", "РАЗРЫВ"):
+        row["probe"] = graph_probe(sec, row, osm, cache, any_g, ctx)
+        row["probe_cause"] = row["probe"]["cause"]
+    return row
+
+
+def _analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any_g: Graph, ctx: dict, i: int) -> dict:
     road, tok = sec["road"], rs.road_token(sec["road"])[0]
     m = sec["m"]
     g = graph_for(tok, osm, cache)
@@ -496,18 +595,26 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
     straight = rs.dist_m(g.pos[a["node"]], g.pos[b["node"]])
     row["straight_m"] = row["points_m"] = round(straight)
     own = [ctx["refpt"].get((tok, rs.norm(t))) for t in (sec["from"], sec["to"])]
-    conf = [bool(e["neigh_checked"]) or (p is not None and rs.dist_m(g.pos[e["node"]], p) <= AMBIG_M)
-            for e, p in zip((a, b), own)]
+    own_rel = [p is not None and rs.dist_m(g.pos[e["node"]], p) <= AMBIG_M for e, p in zip((a, b), own)]
+    conf = [bool(e["neigh_checked"]) or r for e, r in zip((a, b), own_rel)]
     row["geo"] = "подтверждена" if all(conf) else "частично" if any(conf) else "не подтверждена соседями"
-    if pc["alts"]:
-        row["ambig"] = "; ".join(f'начало «{x["name"]}» {x["lat"]:.5f},{x["lon"]:.5f} / конец «{y["name"]}» {y["lat"]:.5f},{y["lon"]:.5f}: '
-                                 f'путь {round(d)} м' for x, y, d in pc["alts"][:4])
+    alts, alts_off = real_alternatives(pc["alts"], a, b, g, osm, tok)
+    row["ambig"] = "; ".join(x["text"] for x in alts[:4])
+    row["alts_detail"], row["alts_off"] = alts, alts_off
+    # название: точное / подтверждено географией (без города + соседи или надёжный другой конец + нет альтернатив) / не подтверждено
+    for lab, e, other_rel, nconf in (("conf_a", a, own_rel[1], bool(a["neigh_checked"])), ("conf_b", b, own_rel[0], bool(b["neigh_checked"]))):
+        if e["cls"] in ("точное", "пересечение"):
+            row[lab] = "точное"
+        elif e["cls"] == "без города" and (nconf or other_rel) and not alts:
+            row[lab] = "подтверждено географией"
+        else:
+            row[lab] = "не подтверждено"
     far = [x for x in (("начало", a), ("конец", b)) if x[1]["snap"] > SNAP_OK_M]
     if not res:
         if g.comp[a["node"]] == g.comp[b["node"]]:
             row.update(verdict="НЕТ ПУТИ", why="кусок дороги связан, но в разрешённом направлении (односторонняя) пути нет")
         else:
-            gap = gap_info(g, a["node"], b["node"], osm)
+            gap = gap_info(g, a["node"], b["node"], osm, any_g)
             if gap and gap["dist"] <= GAP_MAX_M and gap["between"]:
                 row.update(verdict="РАЗРЫВ", why=f"начало и конец найдены, но дорога {tok} обрывается: {gap['text']}",
                            gap_lat=round(gap["lat"], 6), gap_lon=round(gap["lon"], 6), gap_m=round(gap["dist"]))
@@ -542,14 +649,14 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
         bad.append(f"длина {row['pct']}% от официальной")
     if far:
         bad.append("точка привязки далеко от дороги: " + ", ".join(f"{k} {round(x['snap'])} м" for k, x in far))
-    if a["cls"] not in ("точное", "пересечение") or b["cls"] not in ("точное", "пересечение"):
-        bad.append(f"привязка не по точному названию ({a['cls']}/{b['cls']})")
+    if row["conf_a"] == "не подтверждено" or row["conf_b"] == "не подтверждено":
+        bad.append(f"привязка не по точному названию и не подтверждена географией ({a['cls']}: {row['conf_a']} / {b['cls']}: {row['conf_b']})")
     if straight > PAIR_SUSPECT * m:
         bad.append(f"прямая между точками {round(straight)} м больше {PAIR_SUSPECT}*официальной длины")
     if d > 1.6 * max(straight, 1) and d > 3000:
         bad.append(f"путь в {d / max(straight, 1):.1f} раза длиннее прямой (возможен объезд)")
-    if pc["alts"]:
-        bad.append(f"неоднозначно: есть ещё {len(pc['alts'])} географически разных варианта(ов) с подходящей длиной пути")
+    if alts:
+        bad.append(f"неоднозначно: есть ещё {len(alts)} географически разных варианта(ов) на этой же дороге с подходящей длиной пути")
     row["verdict"] = "ОК" if not bad else "СОМНИТЕЛЬНО"
     row["why"] = "; ".join(bad)
     if bad:
@@ -557,7 +664,7 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
     return row
 
 
-def gap_info(g: Graph, a: int, b: int, osm: dict):
+def gap_info(g: Graph, a: int, b: int, osm: dict, any_g: Graph | None = None):
     """Ближайшие ТУПИКОВЫЕ концы двух несвязанных кусков дороги (параллельная проезжая часть разрывом не считается)."""
     ca, cb = g.comp[a], g.comp[b]
     A = [n for n, c in g.comp.items() if c == ca and len(g.und[n]) <= 1 and rs.dist_m(g.pos[n], g.pos[a]) < 15000][:4000]
@@ -585,6 +692,18 @@ def gap_info(g: Graph, a: int, b: int, osm: dict):
     core = (f"зазор {round(best[0])} м около {mid[0]:.5f},{mid[1]:.5f}; конец одного куска: узел {na} ({g.pos[na][0]:.5f},{g.pos[na][1]:.5f}), "
             f"отрезок {wa}; конец другого: узел {nb} ({g.pos[nb][0]:.5f},{g.pos[nb][1]:.5f}), отрезок {wb}"
             + ("; узлы разные, общего узла нет" if na != nb else "") + f"; рядом другие дороги: {near or 'ничего подходящего'}")
+    if any_g is not None and na in any_g.pos and nb in any_g.pos:   # есть ли стык в общем графе всех автомагистралей/трасс
+        br = None
+        for s_, t_ in ((na, nb), (nb, na)):
+            pp = path(any_g, s_, t_, limit=3 * best[0] + 300)
+            if pp:
+                br = pp
+                break
+        if br:
+            core += ("; В ОБЩЕМ ГРАФЕ СТЫК ЕСТЬ (путь " + f"{round(br[0])} м) через отрезки: "
+                     + "; ".join(desc_way(osm['all'][w]) + ("" if w in g.byid else " [не входит в граф " + "этой дороги]") for w in br[1][:6]))
+        else:
+            core += "; в общем графе автомагистралей и трасс стыка тоже нет"
     return {"dist": best[0], "lat": mid[0], "lon": mid[1], "between": between, "text": core,
             "text_far": core + ("" if between else "; зазор лежит не между концами участка")}
 
@@ -640,10 +759,17 @@ def section_block(row: dict) -> list[str]:
     if row.get("start_lat") is not None:
         L.append(f'    выбрано: начало {row["start_type"]} id={row["start_osm_id"]} {row["start_lat"]},{row["start_lon"]}; '
                  f'конец {row["end_type"]} id={row["end_osm_id"]} {row["end_lat"]},{row["end_lon"]}; географическая достоверность: {row["geo"]}')
+    if row.get("conf_a"):
+        L.append(f'    название: начало — {row["conf_a"]}, конец — {row["conf_b"]}')
     if row.get("choice"):
         L.append(f'    {row["choice"]}')
-    if row.get("ambig"):
-        L.append(f'    ДРУГИЕ ПОДХОДЯЩИЕ ВАРИАНТЫ: {row["ambig"]}')
+    for k, x in enumerate(row.get("alts_detail", ()), 1):
+        L.append(f'    АЛЬТЕРНАТИВА {k}: {x["text"]}')
+    for k, x in enumerate(row.get("alts_off", ()), 1):
+        L.append(f'    не считается альтернативой ({x["why_off"]}): {x["text"][:200]}')
+    if row.get("probe"):
+        L.append("    ПРОВЕРКА ДОРОЖНОГО ГРАФА независимо от привязки:")
+        L += ["  " + x for x in row["probe"]["lines"]]
     if row.get("refs_on_path"):
         L.append(f'    на найденном пути (граф дороги {row["road"]}): {row["refs_on_path"]}')
         L.append(f'    принадлежность дороге: {row.get("membership", "")}')
@@ -688,6 +814,137 @@ def tricity_inventory(osm: dict) -> list[str]:
     return L
 
 
+def segments_near(osm: dict, pt, r: float, tokens: tuple = ("S6", "S7")) -> list[str]:
+    """Все исходные отрезки OSM рядом с точкой: id, тип, ref, relation, направление, концы и узлы в радиусе."""
+    L = []
+    for w in sorted(osm["all"].values(), key=lambda w: w["id"]):
+        near = [(n, la, lo) for n, la, lo in w["nodes"] if rs.dist_m((la, lo), pt) <= r]
+        if not near:
+            continue
+        f, l = w["nodes"][0], w["nodes"][-1]
+        L.append(f'   отрезок #{w["id"]} {w["hw"]} ref={w["ref"] or "-"} name={w["name"] or "-"} oneway={w["oneway"]} '
+                 f'relation ids={w.get("rel_ids") or "-"} relation ref={",".join(w["rel_ref"]) or "-"}; '
+                 f'начало узел {f[0]} ({f[1]:.5f},{f[2]:.5f}) в {round(rs.dist_m((f[1], f[2]), pt))} м; '
+                 f'конец узел {l[0]} ({l[1]:.5f},{l[2]:.5f}) в {round(rs.dist_m((l[1], l[2]), pt))} м; '
+                 f'узлов в радиусе {len(near)}: ' + ", ".join(str(n) for n, _, _ in near[:6]))
+    return L or ["   отрезков рядом нет"]
+
+
+DOSSIER_IDS = (3009662301, 2971508623, 8880611211, 9633427596)
+
+
+def object_dossier(osm: dict, cache: dict, rows: list[dict], ids=DOSSIER_IDS) -> list[str]:
+    L = ["", "=" * 100, "ДОСЬЕ ОБЪЕКТОВ OSM (Chwarzno и три объекта Wielki Kack)", "=" * 100]
+    for oid in ids:
+        obj = next((dict(j, type="развязка highway=motorway_junction") for j in osm["junctions"] if j["id"] == oid), None) or \
+            next((dict(p, type=f'населённый пункт place={p["kind"]}', ref="") for p in osm["places"] if p["id"] == oid), None)
+        if not obj:
+            L += ["", f"объект {oid}: в списках развязок и населённых пунктов этой карты не найден (нет тега name или другой тип)"]
+            continue
+        pt = (obj["lat"], obj["lon"])
+        L += ["", f'объект {oid}: {obj["type"]}, name=«{obj["name"]}», ref={obj["ref"] or "-"}, координаты {pt[0]:.5f},{pt[1]:.5f}']
+        for tok in ("S6", "S7"):
+            g = graph_for(tok, osm, cache)
+            n, d = g.nearest(pt, 3000)
+            if n is None:
+                L.append(f"   граф {tok}: ближайшая точка дороги дальше 3000 м")
+            else:
+                L.append(f'   граф {tok}: до дороги {round(d)} м, отрезки у точки привязки: ' +
+                         "; ".join(desc_way(g.byid[w]) for w in sorted(g.nw[n])[:3]))
+        L.append("   исходные отрезки OSM в радиусе 300 м:")
+        L += segments_near(osm, pt, 300)
+        L.append("   как его рассматривали официальные участки:")
+        used = False
+        for r in rows:
+            for side, key in (("начало", "A"), ("конец", "B")):
+                for e in r.get(key, {}).get("log", ()):
+                    if e.get("osm_id") == oid:
+                        used = True
+                        L.append(f'     {r["road"]} {r["from"]} -> {r["to"]} ({side}, запрос «{e["q"]}»): класс {e["cls"]}, '
+                                 f'{e["status"]}{": " + e["reason"] if e["reason"] else ""}')
+        if not used:
+            L.append("     ни один участок списка не рассматривал этот объект (название не совпало ни с одним запросом)")
+    return L
+
+
+def former_gap_keys(outdir: str) -> list[tuple]:
+    keys = []
+    for fn in sorted(os.listdir(outdir)):
+        if fn.startswith("toll_diagnostics_sections_prev") and fn.endswith(".csv"):
+            for r in read_csv(os.path.join(outdir, fn)):
+                if r.get("verdict") == "РАЗРЫВ":
+                    k = (r["road"], r["from"], r["to"], str(r.get("official_m")))
+                    if k not in keys:
+                        keys.append(k)
+    return keys
+
+
+NAMED_AMBIG = (("S3", "pyrzyce", "mysliborz"), ("A4", "godzieszow", "boleslawiec"), ("S6", "kiel", "kolobrzeg"), ("A2", "wartkowice", "emilia"))
+
+
+def problems_report(rows: list[dict], outdir: str, osm: dict) -> list[str]:
+    L = ["ОТЧЁТ ПО ВЫЯВЛЕННЫМ ПРОБЛЕМАМ (диагностика, ничего не менялось)", ""]
+    conf = Counter((r.get("conf_a"), r.get("conf_b")) for r in rows if r.get("conf_a"))
+    L += ["1. Названия: сколько участков по классу привязки (начало / конец): ", ""]
+    for (a, b), n in conf.most_common():
+        L.append(f"   {a} / {b}: {n}")
+    geo = [r for r in rows if "подтверждено географией" in (r.get("conf_a"), r.get("conf_b"))]
+    L += ["", f"   Участков, где хотя бы один конец принят по названию без города с подтверждением географией: {len(geo)}"]
+    for r in geo:
+        L.append(f'   {r["verdict"]:12} {r["road"]} {r["from"]} -> {r["to"]}: начало {r["conf_a"]}, конец {r["conf_b"]}; {r["why"][:160]}')
+    L += ["", "=" * 100, "2. БЫВШИЕ РАЗРЫВЫ (участки, помеченные РАЗРЫВ в любом из сохранённых прежних запусков) — граф проверен независимо от привязки", "=" * 100, ""]
+    keyed = {(r["road"], r["from"], r["to"], str(r["official_m"])): r for r in rows}
+    fk = former_gap_keys(outdir)
+    if not fk:
+        L.append("   прежних файлов с разрывами нет")
+    for k in fk:
+        r = keyed.get(k)
+        if not r:
+            L += [f"--- {k[0]} {k[1]} -> {k[2]}: в текущем списке такого участка нет", ""]
+            continue
+        L += section_block(r)
+        if r["verdict"] == "РАЗРЫВ" and r.get("gap_lat") not in (None, ""):
+            L.append(f'    исходные отрезки OSM вокруг разрыва {r["gap_lat"]},{r["gap_lon"]} (радиус 200 м):')
+            L += segments_near(osm, (r["gap_lat"], r["gap_lon"]), 200)
+        if not r.get("probe"):
+            L.append(f'    (сейчас вердикт {r["verdict"]}: граф-проверка делается для НЕТ ПРИВЯЗКИ / НЕТ ПУТИ / РАЗРЫВ)')
+        L.append("")
+    L += ["=" * 100, "3. НЕОДНОЗНАЧНЫЕ УЧАСТКИ (подробно по каждой альтернативе)", "=" * 100, ""]
+    amb = [r for r in rows if r.get("alts_detail")]
+    amb.sort(key=lambda r: not any(r["road"] == rd and k1 in rs.norm(r["from"]) and k2 in rs.norm(r["to"]) for rd, k1, k2 in NAMED_AMBIG))
+    L.append(f"   всего участков с настоящей неоднозначностью: {len(amb)}")
+    for rd, k1, k2 in NAMED_AMBIG:
+        if not any(r["road"] == rd and k1 in rs.norm(r["from"]) and k2 in rs.norm(r["to"]) for r in rows):
+            L.append(f"   {rd} «{k1}» -> «{k2}»: в списке не найден")
+    L.append("")
+    for r in amb:
+        L += section_block(r) + [""]
+    off = [r for r in rows if r.get("alts_off") and not r.get("alts_detail")]
+    L += [f"   Варианты, отброшенные как НЕ альтернативы (другая дорога / «похожее» название), участков: {len(off)}"]
+    for r in off[:60]:
+        L.append(f'   {r["road"]} {r["from"]} -> {r["to"]}: ' + "; ".join(x["why_off"] for x in r["alts_off"][:2]))
+    return L
+
+
+def backup_old(outdir: str, name: str) -> str | None:
+    """Сохраняет прежний файл под новым именем (prev, prev2, prev3 ...), ничего не затирая. Возвращает путь копии."""
+    import shutil
+    cur = os.path.join(outdir, name)
+    if not os.path.exists(cur):
+        return None
+    stem, ext = os.path.splitext(name)
+    k, last = 1, None
+    while True:
+        cand = os.path.join(outdir, f"{stem}_prev{'' if k == 1 else k}{ext}")
+        if not os.path.exists(cand):
+            break
+        last, k = cand, k + 1
+    if last and open(last, "rb").read() == open(cur, "rb").read():
+        return last
+    shutil.copyfile(cur, cand)
+    return cand
+
+
 CHECKLIST = [  # (дорога, часть названия начала, часть названия конца) из задания по Гданьску/Гдыне
     ("S6", "szadol", "kowale"), ("S6", "karczem", "szadol"), ("S6", "owczarn", "lotnisko"), ("S6", "wielki kack", "osowa"),
     ("S6", "lotnisko", "karczem"), ("S6", "osowa", "owczarn"), ("S6", "kowale", "poludnie"), ("S6", "poludnie", "poludnie"),
@@ -698,7 +955,7 @@ COLS = ["road", "from", "to", "official_m", "found_m", "pct", "straight_m", "sna
         "refs_on_path", "membership", "verdict", "why", "any_ref",
         # добавлено: география и объяснения
         "start_lat", "start_lon", "end_lat", "end_lon", "start_type", "end_type", "start_osm_id", "end_osm_id",
-        "points_m", "cands_checked", "rejected_alt", "path_ways", "path_relations", "gap_lat", "gap_lon", "gap_m", "geo"]
+        "points_m", "conf_a", "conf_b", "probe_cause", "ambig", "cands_checked", "rejected_alt", "path_ways", "path_relations", "gap_lat", "gap_lon", "gap_m", "geo"]
 
 
 def junction_rows(rows: list) -> list[list]:
@@ -729,7 +986,7 @@ def read_csv(path: str) -> list[dict]:
 
 
 def changes_report(old: list[dict], rows: list[dict]) -> list[str]:
-    L = ["СРАВНЕНИЕ С ПРЕДЫДУЩИМ ЗАПУСКОМ (toll_diagnostics_sections_prev.csv)", ""]
+    L = ["СРАВНЕНИЕ С ПРЕДЫДУЩИМ ЗАПУСКОМ (самая свежая копия toll_diagnostics_sections_prev*.csv)", ""]
     if not old:
         return L + ["Предыдущего файла нет, сравнивать не с чем."]
     key = lambda r: (r["road"], r["from"], r["to"], str(r.get("official_m") or r.get("m")))
@@ -770,7 +1027,7 @@ def checklist_report(rows: list[dict]) -> list[str]:
     return L
 
 
-def gdansk_report(rows: list[dict], secs: list, osm: dict, idx: dict) -> list[str]:
+def gdansk_report(rows: list[dict], secs: list, osm: dict, idx: dict, cache: dict) -> list[str]:
     L = ["ГДАНЬСК / ГДЫНЯ: ОТДЕЛЬНЫЙ ОТЧЁТ (ничего не менялось)", ""]
     L += checklist_report(rows)
     L += ["=" * 100, "ВСЕ ОСТАЛЬНЫЕ УЧАСТКИ СПИСКА В РАЙОНЕ", "=" * 100, ""]
@@ -778,6 +1035,10 @@ def gdansk_report(rows: list[dict], secs: list, osm: dict, idx: dict) -> list[st
         txt = rs.norm(r["from"] + " " + r["to"])
         if r["road"] in ("S6", "S7", "A1", "S1") and any(w in txt for w in TRICITY_WORDS):
             L += section_block(r) + [""]
+    L += ["", "=" * 100, "ИСХОДНЫЕ ОТРЕЗКИ OSM ВОКРУГ ИЗВЕСТНЫХ ЗАЗОРОВ В ГДЫНЕ", "=" * 100]
+    for pt in ((54.543047, 18.455681), (54.53142, 18.45428)):
+        L += ["", f"точка {pt[0]},{pt[1]}, радиус 200 м:"] + segments_near(osm, pt, 200)
+    L += object_dossier(osm, cache, rows)
     L += tricity_inventory(osm)
     L += ["", "ЧЕЙ НОМЕР У Gdynia Port – Chwarzno – Wielki Kack (по пути, найденному по любым дорогам):"]
     for r in rows:
@@ -818,12 +1079,9 @@ def main(argv=None) -> int:
 
     os.makedirs(outdir, exist_ok=True)
     cur = os.path.join(outdir, "toll_diagnostics_sections.csv")
-    prev = os.path.join(outdir, "toll_diagnostics_sections_prev.csv")
-    old = read_csv(cur)
-    if old and ("geo" not in old[0] or not os.path.exists(prev)):  # прежний файл старого формата сохраняем для сравнения
-        import shutil
-        shutil.copyfile(cur, prev)
-    old = read_csv(prev)
+    prevfile = backup_old(outdir, "toll_diagnostics_sections.csv")
+    backup_old(outdir, "toll_diagnostics_junctions.csv")
+    old = read_csv(prevfile) if prevfile else []
     with open(cur, "w", encoding="utf-8-sig", newline="") as f:
         wr = csv.writer(f, delimiter=";")
         wr.writerow(COLS)
@@ -848,7 +1106,7 @@ def main(argv=None) -> int:
           f"{int(SNAP_OK_M)} м от дороги, точки согласуются с соседними участками, другого подходящего варианта нет.",
           "НЕТ ПРИВЯЗКИ = объекты с такими названиями есть, но географически не подходят (слишком далеко от соседних участков "
           "или друг от друга). РАЗРЫВ = в карте подтверждён обрыв дороги (тупиковые концы с двух сторон). Всё остальное требует проверки.", "",
-          "Подробно по Гданьску и Гдыне: toll_diagnostics_gdansk_gdynia.txt. Сравнение с прошлым запуском: toll_diagnostics_changes.txt.", "",
+          "Подробно по Гданьску и Гдыне: toll_diagnostics_gdansk_gdynia.txt. Проблемы (бывшие разрывы, неоднозначности): toll_diagnostics_problems.txt. Сравнение с прошлым запуском: toll_diagnostics_changes.txt.", "",
           "=" * 100, "ТАБЛИЦА ПРОБЛЕМНЫХ УЧАСТКОВ ПО ВСЕЙ ПОЛЬШЕ (по убыванию длины)", "=" * 100]
     for r in sorted((r for r in rows if r["verdict"] != "ОК"), key=lambda r: -r["official_m"]):
         pct = f'{r["pct"]}%' if r["pct"] is not None else "-"
@@ -868,7 +1126,9 @@ def main(argv=None) -> int:
     with open(os.path.join(outdir, "toll_diagnostics.txt"), "w", encoding="utf-8") as f:
         f.write(text)
     with open(os.path.join(outdir, "toll_diagnostics_gdansk_gdynia.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join(gdansk_report(rows, secs, osm, idx)))
+        f.write("\n".join(gdansk_report(rows, secs, osm, idx, cache)))
+    with open(os.path.join(outdir, "toll_diagnostics_problems.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(problems_report(rows, outdir, osm)))
     with open(os.path.join(outdir, "toll_diagnostics_changes.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(changes_report(old, rows)))
     print("\n".join(L[:16]))

@@ -259,18 +259,96 @@ def test_straight_line_much_longer_than_official_rejects_pair(tmp_path):
     assert r["verdict"] == "НЕТ ПРИВЯЗКИ" and r["start_lat"] == "" and "прямая" in r["rejected_alt"]
 
 
-def test_name_without_city_is_never_ok(tmp_path):
+def test_name_without_city_with_right_coordinates_is_confirmed_by_geography(tmp_path):
+    """OSM: «Chwarzno», официально «Gdynia Chwarzno». Другой конец надёжный, длина верная, привязка рядом: ОК, класс «подтверждено географией»."""
     nodes = _line()
     nodes[2] = (52.0, 20.01, J("Alfa")); nodes[7] = (52.0, 20.06, J("Chwarzno"))
     text = _xml(nodes, [(10, list(range(1, 12)), T)])
     r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Gdynia Chwarzno", 3425)], text))[0]
-    assert r["verdict"] == "СОМНИТЕЛЬНО" and "не по точному названию" in r["why"]
-    # а если такой объект стоит в другом регионе, привязки нет вообще
+    assert r["verdict"] == "ОК" and r["conf_b"] == "подтверждено географией" and r["conf_a"] == "точное"
+
+
+def test_name_without_city_without_any_geographic_support_is_doubtful(tmp_path):
+    """Оба конца без города и соседей для проверки нет: подтверждать нечем, поэтому не ОК."""
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[7] = (52.0, 20.06, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Gdynia Alfa", "Węzeł Gdynia Beta", 3425)], text))[0]
+    assert r["verdict"] == "СОМНИТЕЛЬНО" and r["conf_a"] == r["conf_b"] == "не подтверждено"
+
+
+def test_correct_name_in_wrong_region_is_not_bound(tmp_path):
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa"))
     far = _line(lat=54.0, first=101); far[107] = (54.0, 20.06, J("Chwarzno"))
-    nodes.pop(7)
     text = _xml({**nodes, **far}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), T)])
     r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Gdynia Chwarzno", 3425)], text))[0]
     assert r["verdict"] == "НЕТ ПРИВЯЗКИ"
+
+
+def _gap_map():
+    nodes = {k: (52.0, 20 + 0.01 * k, []) for k in range(1, 6)}
+    nodes[2] = (52.0, 20.02, J("Alfa"))
+    for k in range(6, 11):
+        nodes[k] = (52.0, 20.05 + 0.0006 + 0.01 * (k - 6), [])   # 46 м от узла 5, другой id
+    nodes[9] = (52.0, 20.05 + 0.0006 + 0.03, J("Beta"))
+    return _xml(nodes, [(10, [1, 2, 3, 4, 5], T), (11, [6, 7, 8, 9, 10], T)])
+
+
+def test_gap_is_checked_in_graph_and_former_gaps_are_reported(tmp_path):
+    secs = [_sec("Węzeł Alfa", "Węzeł Beta", 2740)]
+    out = _run(tmp_path, secs, _gap_map())
+    r = _rows(out)[0]
+    assert r["verdict"] == "РАЗРЫВ" and r["probe_cause"].startswith("СЕТЬ") and 30 < int(r["gap_m"]) < 60
+    out = _run(tmp_path, secs, _gap_map())          # второй запуск: первый CSV сохранён и попадает в «бывшие разрывы»
+    assert (out / "toll_diagnostics_sections_prev.csv").exists()
+    txt = (out / "toll_diagnostics_problems.txt").read_text("utf-8")
+    assert "БЫВШИЕ РАЗРЫВЫ" in txt and "ПРОВЕРКА ДОРОЖНОГО ГРАФА" in txt and "исходные отрезки OSM вокруг разрыва" in txt
+    assert "#10" in txt and "#11" in txt
+
+
+def test_probe_separates_binding_failure_from_network_gap(tmp_path):
+    """Дорога целая (связна), но концы по названию не привязались географически: причина — привязка, а не сеть."""
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[7] = (52.0, 20.06, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 1000)], text))[0]
+    assert r["verdict"] == "НЕТ ПРИВЯЗКИ" and r["probe_cause"].startswith("ПРИВЯЗКА")
+
+
+def test_path_by_another_road_is_not_an_alternative(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa")); nodes[6] = (52.0, 20.05, J("Beta"))
+    side = {201: (52.00616, 20.02, []), 202: (52.01232, 20.02, []), 203: (52.01848, 20.02, J("Beta"))}
+    text = _xml({**nodes, **side}, [(10, list(range(1, 12)), T), (20, [3, 201, 202, 203], [("highway", "trunk")])])
+    rel = '<relation id="900"><tag k="type" v="route"/><tag k="route" v="road"/><tag k="ref" v="S99"/><member type="way" ref="20" role=""/></relation>'
+    text = text.replace("</osm>", rel + "</osm>")
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3425)], text))[0]
+    assert r["verdict"] == "ОК" and r["ambig"] == ""
+
+
+def test_two_carriageways_of_same_junction_are_not_ambiguity(tmp_path):
+    r = _rows(_run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}]))[0]
+    assert r["verdict"] == "ОК" and r["ambig"] == ""
+
+
+def test_ambiguity_lists_every_alternative_with_ids_and_roads(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa"))
+    nodes[6] = (52.0, 20.05, J("Beta")); nodes[7] = (52.0, 20.06, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    out = _run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3770)], text)
+    txt = (out / "toll_diagnostics_problems.txt").read_text("utf-8")
+    assert "АЛЬТЕРНАТИВА 1" in txt and "ref=S99" in txt and "id=7" in txt and "сдвиг от выбранного" in txt
+
+
+def test_gdansk_report_has_object_dossier(tmp_path):
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    out = _run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 2740)], text)
+    txt = (out / "toll_diagnostics_gdansk_gdynia.txt").read_text("utf-8")
+    assert "ДОСЬЕ ОБЪЕКТОВ" in txt and "объект 3009662301" in txt and "54.543047" in txt
 
 
 def test_right_length_but_far_snap_is_not_ok(tmp_path):
@@ -303,3 +381,13 @@ def test_new_columns_prev_file_and_reports(tmp_path):
     assert dg.main([str(osm), str(secs), str(out)]) == 0
     assert (out / "toll_diagnostics_sections_prev.csv").exists()
     assert "СОМНИТЕЛЬНО -> ОК" in (out / "toll_diagnostics_changes.txt").read_text("utf-8")
+
+
+def test_other_road_variant_is_reported_as_rejected_alternative(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa")); nodes[6] = (52.0, 20.05, J("Beta"))
+    side = {201: (52.00616, 20.02, []), 202: (52.01232, 20.02, []), 203: (52.01848, 20.02, J("Beta"))}
+    text = _xml({**nodes, **side}, [(10, list(range(1, 12)), T), (20, [3, 201, 202, 203], [("highway", "trunk")])])
+    rel = '<relation id="900"><tag k="type" v="route"/><tag k="route" v="road"/><tag k="ref" v="S99"/><member type="way" ref="20" role=""/></relation>'
+    out = _run(tmp_path, [_sec("Węzeł Alfa", "Węзeł Beta".replace("з", "z"), 3425)], text.replace("</osm>", rel + "</osm>"))
+    assert "с собственным ref S99" in (out / "toll_diagnostics_problems.txt").read_text("utf-8")
