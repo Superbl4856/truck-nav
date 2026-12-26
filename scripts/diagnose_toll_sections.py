@@ -310,8 +310,51 @@ def reliable_point(rep: dict, g: Graph):
     return reps[0]
 
 
+def _neighbours(secs: list, toks: list, refpt: dict, by_to: dict, by_from: dict) -> list[dict]:
+    """Для каждого участка: надёжные точки дальних концов соседей. Предыдущий участок j (его конец = наше начало)
+    даёт опору в своём НАЧАЛЕ secs[j]["from"]; следующий (его начало = наш конец) — в своём КОНЦЕ secs[j]["to"]."""
+    nb = []
+    for i, s in enumerate(secs):
+        fa, fb = [], []
+        for j in by_to[(toks[i], rs.norm(s["from"]))]:
+            P = refpt.get((toks[i], rs.norm(secs[j]["from"])))
+            if j != i and P:
+                fa.append((P, secs[j]["m"], secs[j]["from"]))
+        for j in by_from[(toks[i], rs.norm(s["to"]))]:
+            P = refpt.get((toks[i], rs.norm(secs[j]["to"])))
+            if j != i and P:
+                fb.append((P, secs[j]["m"], secs[j]["to"]))
+        nb.append({"from": fa, "to": fb})
+    return nb
+
+
+def confirmed_point(rep: dict, g: Graph, refs: list):
+    """Надёжная точка для названия БЕЗ города: все точные совпадения отсутствуют, подходящие совпадения без города
+    (после проверки соседями) образуют ровно одно место, привязка не дальше SNAP_OK_M."""
+    if not refs or any(c["node"] is not None and c["cls"] in ("точное", "пересечение") for c in rep["cands"]):
+        return None
+    loose = []
+    for c in rep["cands"]:
+        if c["node"] is None or c["cls"] != "без города":
+            continue
+        pos = g.pos[c["node"]]
+        if all(rs.dist_m(pos, P) <= NEIGH_K * D + NEIGH_ADD for P, D, _ in refs):
+            loose.append(c)
+    if not loose:
+        return None
+    reps: list = []
+    for c in loose:
+        q = g.pos[c["node"]]
+        if all(rs.dist_m(q, x) > AMBIG_M for x in reps):
+            reps.append(q)
+    if len(reps) != 1 or min(c["snap"] for c in loose) > SNAP_OK_M:
+        return None
+    return reps[0]
+
+
 def build_context(secs: list, osm: dict, idx: dict, cache: dict, cross_nodes: dict) -> dict:
-    """Проход 1: надёжные точки концов участков и соседи по цепочке (конец одного участка = начало следующего)."""
+    """Проход 1: надёжные точки концов (точное название, одно место). Проход 2 (дважды): названия без города,
+    которые подтверждаются уже найденными соседями, тоже становятся опорами для следующих соседей."""
     ctx: dict = {"rep": {}, "refpt": {}, "nb": [], "nodeways": defaultdict(list)}
     jids = {j["id"] for j in osm["junctions"]}
     for w in osm["mt"].values():          # через какие отрезки проходит узел-развязка (чтобы не взять развязку чужой дороги)
@@ -320,6 +363,7 @@ def build_context(secs: list, osm: dict, idx: dict, cache: dict, cross_nodes: di
                 ctx["nodeways"][n].append(w)
     by_to, by_from = defaultdict(list), defaultdict(list)
     toks = [rs.road_token(s["road"])[0] for s in secs]
+    keys: dict = {}
     for j, s in enumerate(secs):
         by_to[(toks[j], rs.norm(s["to"]))].append(j)
         by_from[(toks[j], rs.norm(s["from"]))].append(j)
@@ -329,19 +373,25 @@ def build_context(secs: list, osm: dict, idx: dict, cache: dict, cross_nodes: di
         for key in ("from", "to"):
             rep = get_rep(ctx, toks[j], s[key], g, osm, idx, cross_nodes)
             k = (toks[j], rs.norm(s[key]))
+            keys[k] = (rep, g)
             if k not in ctx["refpt"]:
                 ctx["refpt"][k] = reliable_point(rep, g)
-    for i, s in enumerate(secs):
-        fa, fb = [], []
-        for j in by_to[(toks[i], rs.norm(s["from"]))]:
-            P = ctx["refpt"].get((toks[i], rs.norm(secs[j]["from"])))
-            if j != i and P:
-                fa.append((P, secs[j]["m"], secs[j]["from"]))
-        for j in by_from[(toks[i], rs.norm(s["to"]))]:
-            P = ctx["refpt"].get((toks[i], rs.norm(secs[j]["to"])))
-            if j != i and P:
-                fb.append((P, secs[j]["m"], secs[j]["to"]))
-        ctx["nb"].append({"from": fa, "to": fb})
+    for _ in range(2):
+        nb = _neighbours(secs, toks, ctx["refpt"], by_to, by_from)
+        refs_by_key: dict = defaultdict(list)
+        for i, s in enumerate(secs):
+            refs_by_key[(toks[i], rs.norm(s["from"]))] += nb[i]["from"]
+            refs_by_key[(toks[i], rs.norm(s["to"]))] += nb[i]["to"]
+        added = False
+        for k, (rep, g) in keys.items():
+            if ctx["refpt"].get(k) is None:
+                P = confirmed_point(rep, g, refs_by_key.get(k, []))
+                if P is not None:
+                    ctx["refpt"][k] = P
+                    added = True
+        if not added:
+            break
+    ctx["nb"] = _neighbours(secs, toks, ctx["refpt"], by_to, by_from)
     return ctx
 
 
@@ -388,7 +438,14 @@ def gate(rep: dict, g: Graph, refs: list, tok: str = "", nodeways: dict | None =
     return good, log
 
 
-def choose_pair(g: Graph, la: list, lb: list, m: float) -> dict:
+REL_ONLY_PENALTY = 0.25   # штраф (м за метр) пути по отрезкам без собственного ref дороги: путь по «чужим» отрезкам хуже
+
+
+def rel_only_m(per: dict, osm: dict, tok: str) -> float:
+    return sum(ln for wid, ln in per.items() if tok not in osm["all"][wid]["own_toks"])
+
+
+def choose_pair(g: Graph, la: list, lb: list, m: float, osm: dict, tok: str) -> dict:
     """Выбор пары (начало, конец). Пара, у которой прямая между точками больше PAIR_K*L+PAIR_ADD, отклоняется.
     Среди остальных — лучшая по сумме: отклонение длины пути от официальной + обоснованность каждой привязки."""
     la, lb = la[:TOP_N], lb[:TOP_N]
@@ -411,16 +468,16 @@ def choose_pair(g: Graph, la: list, lb: list, m: float) -> dict:
                     fb = (sc, ca, cb, st)
                 continue
             lab, p = min(res, key=lambda x: abs(x[1][0] - m))
-            cand.append((abs(p[0] - m) + ca["rank"] + cb["rank"], ca, cb, res, p[0]))
+            cand.append((abs(p[0] - m) + ca["rank"] + cb["rank"] + REL_ONLY_PENALTY * rel_only_m(p[2], osm, tok), ca, cb, res, p[0]))
     cand.sort(key=lambda x: x[0])
     out["best"], out["fallback"] = (cand[0] if cand else None), fb
     if cand:
         _, ba, bb, _, _ = cand[0]
         pa, pb = g.pos[ba["node"]], g.pos[bb["node"]]
-        for _, ca, cb, _, d in cand[1:]:
+        for _, ca, cb, cres, d in cand[1:]:   # cres — результат поиска пути именно ЭТОЙ пары
             if abs(d - m) / m <= LEN_OK and (rs.dist_m(g.pos[ca["node"]], pa) > AMBIG_M or
                                             rs.dist_m(g.pos[cb["node"]], pb) > AMBIG_M):
-                out["alts"].append((ca, cb, d, res))
+                out["alts"].append((ca, cb, d, cres))
     return out
 
 
@@ -438,6 +495,7 @@ def graph_probe(sec: dict, row: dict, osm: dict, cache: dict, any_g: Graph, ctx:
             if e.get("node") is not None and e["node"] not in seen:
                 seen.add(e["node"])
                 lst.append(e)
+        lst.sort(key=rank)   # десять ЛУЧШИХ (ближе к дороге, точнее название), а не первые десять по порядку журнала
         pts.append(lst)
     out = {"lines": [], "cause": "", "pairs": 0}
     if not pts[0] or not pts[1]:
@@ -560,7 +618,7 @@ def _analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, an
         row["any_ref"] = any_ref_try(sec, osm, idx, any_g, cross_nodes)
         return row
 
-    pc = choose_pair(g, goodA, goodB, m)
+    pc = choose_pair(g, goodA, goodB, m, osm, tok)
     pair = pc["best"]
     res: list = []
     if pair:
@@ -958,7 +1016,12 @@ COLS = ["road", "from", "to", "official_m", "found_m", "pct", "straight_m", "sna
         "points_m", "conf_a", "conf_b", "probe_cause", "ambig", "cands_checked", "rejected_alt", "path_ways", "path_relations", "gap_lat", "gap_lon", "gap_m", "geo"]
 
 
+STATUS_PRIO = {"выбран": 3, "допустим, не выбран": 2, "допустим": 2, "отклонён": 1, "нет в карте": 0}
+
+
 def junction_rows(rows: list) -> list[list]:
+    """Одна строка на (дорога, запрос, объект). Если объект в одном участке отклонён, а в другом выбран, итоговый статус —
+    лучший из них, а причины остальных сохраняются в поле reason."""
     seen: dict = {}
     for r in rows:
         for key in ("A", "B"):
@@ -966,15 +1029,33 @@ def junction_rows(rows: list) -> list[list]:
                 if e["kind"] != "junction":
                     continue
                 k = (r["road"], e["q"], e.get("osm_id"), e["name"])
-                chosen = e["status"] == "выбран"
-                if k in seen:
-                    seen[k][10] = seen[k][10] or chosen
+                where = f'{r["from"]} -> {r["to"]}'
+                rec = {"prio": STATUS_PRIO.get(e["status"], 0), "status": e["status"], "reason": e["reason"],
+                       "snap": "" if e["snap"] is None else round(e["snap"]), "nd": "" if e.get("neigh_d") is None else e["neigh_d"],
+                       "where": where, "e": e}
+                if k not in seen:
+                    seen[k] = {"best": rec, "others": []}
                     continue
-                seen[k] = [e["q"], e["cls"], e["name"] if e.get("lat") else "", e.get("ref", "") if e.get("lat") else "",
-                           f'{e["lat"]:.5f}' if e.get("lat") else "", f'{e["lon"]:.5f}' if e.get("lat") else "", r["road"],
-                           e.get("osm_id") or "", "" if e["snap"] is None else round(e["snap"]),
-                           "" if e.get("neigh_d") is None else e["neigh_d"], chosen, e["status"], e["reason"]]
-    return [[*v[:10], "да" if v[10] else "нет", *v[11:]] for v in seen.values()]
+                cur = seen[k]
+                if rec["prio"] > cur["best"]["prio"]:
+                    cur["others"].append(cur["best"])
+                    cur["best"] = rec
+                else:
+                    cur["others"].append(rec)
+    out = []
+    for k, v in seen.items():
+        b, e = v["best"], v["best"]["e"]
+        extra = []
+        for o in v["others"]:
+            t = f'{o["status"]} ({o["where"]})' + (f': {o["reason"]}' if o["reason"] and o["status"] != b["status"] else "")
+            if t not in extra:
+                extra.append(t)
+        reason = b["reason"] + (f' [в других участках: {"; ".join(extra[:3])}]' if extra and any(
+            o["status"] != b["status"] for o in v["others"]) else "")
+        out.append([e["q"], e["cls"], e["name"] if e.get("lat") else "", e.get("ref", "") if e.get("lat") else "",
+                    f'{e["lat"]:.5f}' if e.get("lat") else "", f'{e["lon"]:.5f}' if e.get("lat") else "", k[0],
+                    e.get("osm_id") or "", b["snap"], b["nd"], "да" if b["status"] == "выбран" else "нет", b["status"], reason])
+    return out
 
 
 def read_csv(path: str) -> list[dict]:

@@ -1,4 +1,5 @@
 import json
+from collections import defaultdict
 import sys
 from pathlib import Path
 
@@ -391,3 +392,96 @@ def test_other_road_variant_is_reported_as_rejected_alternative(tmp_path):
     rel = '<relation id="900"><tag k="type" v="route"/><tag k="route" v="road"/><tag k="ref" v="S99"/><member type="way" ref="20" role=""/></relation>'
     out = _run(tmp_path, [_sec("Węzeł Alfa", "Węзeł Beta".replace("з", "z"), 3425)], text.replace("</osm>", rel + "</osm>"))
     assert "с собственным ref S99" in (out / "toll_diagnostics_problems.txt").read_text("utf-8")
+
+
+# ------------------------------------------------------------ замечания ревью: build_context, choose_pair, reliable, probe, junction_rows
+def _osm_from(tmp_path, text):
+    f = tmp_path / "m.osm"; f.write_text(text, "utf-8")
+    return dg.read_all(str(f), {"S99"}, set())
+
+
+def test_build_context_uses_far_end_of_neighbour_sections(tmp_path):
+    """Предыдущий участок заканчивается в нашем начале, значит опора для нашего начала — НАЧАЛО предыдущего (from);
+    следующий начинается в нашем конце, опора — КОНЕЦ следующего (to). Проверяем на цепочке X-Y-Z-W."""
+    nodes = _line()
+    for nm, k in (("X", 1), ("Y", 3), ("Z", 6), ("W", 9)):
+        nodes[k] = (52.0, 20 + 0.01 * (k - 1), J(nm))
+    osm = _osm_from(tmp_path, _xml(nodes, [(10, list(range(1, 12)), T)]))
+    secs = [_sec("Węzeł X", "Węzeł Y", 1370), _sec("Węzeł Y", "Węzeł Z", 2055), _sec("Węzeł Z", "Węzeł W", 2055)]
+    ctx = dg.build_context(secs, osm, dg.build_index(osm), {}, defaultdict(set))
+    (P, D, txt), = ctx["nb"][1]["from"]
+    assert txt == "Węzeł X" and D == 1370 and abs(P[1] - 20.0) < 1e-6          # дальний конец предыдущего: его from
+    (P, D, txt), = ctx["nb"][1]["to"]
+    assert txt == "Węzeł W" and D == 2055 and abs(P[1] - 20.08) < 1e-6         # дальний конец следующего: его to
+    assert ctx["nb"][0]["from"] == [] and [x[2] for x in ctx["nb"][0]["to"]] == ["Węzeł Z"]
+    assert [x[2] for x in ctx["nb"][2]["from"]] == ["Węzeł Y"] and ctx["nb"][2]["to"] == []
+
+
+def test_choose_pair_alternatives_keep_their_own_route(tmp_path):
+    """Три конца Beta: прямо и на двух ответвлениях. У каждой альтернативы должен быть её собственный путь, а не
+    результат последнего цикла."""
+    def way(i, pts, oneway=0):
+        return {"id": i, "hw": "trunk", "ref": "S99", "rel_ref": [], "rel_ids": [], "name": "", "oneway": oneway,
+                "ids": [n for n, _, _ in pts], "own_toks": {"S99"}, "rel_toks": set(), "toks": {"S99"}, "nodes": pts}
+    main = [(k, 52.0, 20 + 0.01 * (k - 1)) for k in range(1, 7)]
+    north = [(3, 52.0, 20.02), (21, 52.00616, 20.02), (22, 52.01232, 20.02), (23, 52.01848, 20.02)]
+    south = [(3, 52.0, 20.02), (31, 51.99384, 20.02), (32, 51.98768, 20.02), (33, 51.98152, 20.02)]
+    ways = [way(1, main), way(2, north), way(3, south)]
+    g = dg.Graph(ways)
+    osm = {"all": {w["id"]: w for w in ways}}
+    mk = lambda n, r: {"node": n, "rank": r, "name": f"n{n}", "lat": 0, "lon": 0}
+    pc = dg.choose_pair(g, [mk(1, 0)], [mk(6, 0), mk(23, 0), mk(33, 0)], 3425, osm, "S99")
+    expected = {6: {1}, 23: {1, 2}, 33: {1, 3}}
+    assert pc["best"] and len(pc["alts"]) == 2
+    chosen = pc["best"][2]["node"]
+    for ca, cb, d, res in pc["alts"] + [(pc["best"][1], pc["best"][2], pc["best"][4], pc["best"][3])]:
+        ways_used = set(res[0][1][1])
+        assert ways_used == expected[cb["node"]], (cb["node"], ways_used)
+    assert {x[1]["node"] for x in [(0, a[1]) for a in pc["alts"]]} | {chosen} == {6, 23, 33}
+
+
+def test_name_without_city_confirmed_by_neighbours_becomes_reliable_anchor(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa")); nodes[4] = (52.0, 20.03, J("Beta")); nodes[8] = (52.0, 20.07, J("Gamma"))
+    osm = _osm_from(tmp_path, _xml(nodes, [(10, list(range(1, 12)), T)]))
+    secs = [_sec("Węzeł Alfa", "Węzeł Gdynia Beta", 2055), _sec("Węzeł Gdynia Beta", "Węzeł Gamma", 2740)]
+    ctx = dg.build_context(secs, osm, dg.build_index(osm), {}, defaultdict(set))
+    P = ctx["refpt"][("S99", dg.rs.norm("Węzeł Gdynia Beta"))]
+    assert P is not None and abs(P[1] - 20.03) < 1e-6
+
+
+def test_name_without_city_far_from_neighbours_is_not_a_reliable_anchor(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa")); nodes[8] = (52.0, 20.07, J("Gamma"))
+    far = _line(lat=54.0, first=101); far[104] = (54.0, 20.03, J("Beta"))
+    osm = _osm_from(tmp_path, _xml({**nodes, **far}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), T)]))
+    secs = [_sec("Węzeł Alfa", "Węzeł Gdynia Beta", 2055), _sec("Węzeł Gdynia Beta", "Węzeł Gamma", 2740)]
+    ctx = dg.build_context(secs, osm, dg.build_index(osm), {}, defaultdict(set))
+    assert ctx["refpt"][("S99", dg.rs.norm("Węzeł Gdynia Beta"))] is None
+
+
+def test_probe_takes_ten_best_candidates_not_first_ten(tmp_path):
+    osm = _osm_from(tmp_path, _xml({k: (52.0, 20 + 0.01 * (k - 1), []) for k in range(1, 16)}, [(10, list(range(1, 16)), T)]))
+    cache: dict = {}
+    mk = lambda node, snap, oid, kind="junction": {"kind": kind, "cls": "точное", "name": "A", "lat": 52.0, "lon": 20.0, "ref": "",
+                                                    "snap": snap, "node": node, "osm_id": oid, "q": "A", "status": "допустим",
+                                                    "reason": "", "gated": False, "neigh_checked": 0, "neigh_d": None}
+    A = [mk(k, 1000.0, 900 + k) for k in range(1, 12)] + [mk(12, 5.0, 912)]       # лучший — двенадцатый в списке
+    B = [mk(15, 5.0, 915)]
+    row = {"A": {"log": A}, "B": {"log": B}}
+    out = dg.graph_probe({"road": "S99", "from": "A", "to": "B", "m": 2055}, row, osm, cache, dg.Graph([]), {})
+    assert "id=912" in "\n".join(out["lines"])
+
+
+def _jlog(status, reason, snap=100):
+    return {"kind": "junction", "q": "Wielki", "osm_id": 5, "name": "Wielki", "cls": "точное", "lat": 54.4, "lon": 18.4, "ref": "53",
+            "snap": snap, "neigh_d": 700, "status": status, "reason": reason}
+
+
+def test_junction_rows_prefers_chosen_status_over_earlier_rejection():
+    r1 = {"road": "S6", "from": "A", "to": "B", "A": {"log": [_jlog("отклонён", "далеко от соседа")]}, "B": {"log": []}}
+    r2 = {"road": "S6", "from": "B", "to": "C", "A": {"log": [_jlog("выбран", "")]}, "B": {"log": []}}
+    for rows in ([r1, r2], [r2, r1]):
+        (row,) = dg.junction_rows(rows)
+        assert row[10] == "да" and row[11] == "выбран"
+        assert "отклонён" in row[12] and "далеко от соседа" in row[12] and "A -> B" in row[12]
