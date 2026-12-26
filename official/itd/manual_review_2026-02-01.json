@@ -1,0 +1,94 @@
+{
+ "edition_id": "2026-02-01",
+ "checked_on": "2026-12-26",
+ "entries": [
+  {
+   "order": 172,
+   "section_id": "ITD-2026-02-01-0172",
+   "name_as_in_source": "Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) - - skrzyżowanie z drogą powiatową nr 4329W",
+   "source_page": 5,
+   "start_point": "Stanisławów (skrzyżowanie z drogą wojewódzką nr 637)",
+   "end_point": "skrzyżowanie z drogą powiatową nr 4329W",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 186,
+   "section_id": "ITD-2026-02-01-0186",
+   "name_as_in_source": "Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W) - - Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)",
+   "source_page": 6,
+   "start_point": "Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W)",
+   "end_point": "Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 189,
+   "section_id": "ITD-2026-02-01-0189",
+   "name_as_in_source": "Grębiszew (skrzyżowanie z drogą powiatową nr 2245W) - - Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)",
+   "source_page": 6,
+   "start_point": "Grębiszew (skrzyżowanie z drogą powiatową nr 2245W)",
+   "end_point": "Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 236,
+   "section_id": "ITD-2026-02-01-0236",
+   "name_as_in_source": "Myślenice, ul. Juliusza Słowackiego (skrzyżowanie z drogą wojewódzką nr 967) -- Myślenice, ul. Marszałka Józefa Piłsudskiego (skrzyżowanie z drogą powiatową nr 1977K)",
+   "source_page": 8,
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD (стр. 8–9); объединение строки, разорванной границей страниц, подтверждено."
+  },
+  {
+   "order": 242,
+   "section_id": "ITD-2026-02-01-0242",
+   "name_as_in_source": "Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) - - Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)",
+   "source_page": 9,
+   "start_point": "Głogoczów (skrzyżowanie z drogą powiatową nr 1938K)",
+   "end_point": "Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 351,
+   "section_id": "ITD-2026-02-01-0351",
+   "name_as_in_source": "Topołowa (skrzyżowanie z drogą powiatową nr 3848W) - - Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)",
+   "source_page": 13,
+   "start_point": "Topołowa (skrzyżowanie z drogą powiatową nr 3848W)",
+   "end_point": "Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 359,
+   "section_id": "ITD-2026-02-01-0359",
+   "name_as_in_source": "Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E) - - Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)",
+   "source_page": 13,
+   "start_point": "Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E)",
+   "end_point": "Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 365,
+   "section_id": "ITD-2026-02-01-0365",
+   "name_as_in_source": "Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F) - - Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)",
+   "source_page": 14,
+   "start_point": "Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F)",
+   "end_point": "Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 482,
+   "section_id": "ITD-2026-02-01-0482",
+   "name_as_in_source": "Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) - - Łańcut, ul. Józefa Piłsudskiego",
+   "source_page": 19,
+   "start_point": "Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R)",
+   "end_point": "Łańcut, ul. Józefa Piłsudskiego",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  },
+  {
+   "order": 1012,
+   "section_id": "ITD-2026-02-01-1012",
+   "name_as_in_source": "Domasław (skrzyżowanie z drogą powiatową nr 1971D) - - Węzeł Kobierzyce",
+   "source_page": 32,
+   "start_point": "Domasław (skrzyżowanie z drogą powiatową nr 1971D)",
+   "end_point": "Węzeł Kobierzyce",
+   "note": "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
+  }
+ ]
+}

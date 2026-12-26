@@ -144,6 +144,29 @@ def build_sections(rows: list[dict]) -> list[dict]:
     return sections
 
 
+MANUAL_REVIEW = os.path.join(HERE, "manual_review_2026-02-01.json")
+
+
+def apply_manual_review(sections: list[dict], path: str = MANUAL_REVIEW) -> list[dict]:
+    """Накладывает решения ручной проверки по PDF поверх автоматического извлечения. Меняются только start_point, end_point,
+    verification_status и verification_notes (прежние примечания остаются как история). Если извлечённая запись не та,
+    что проверялась человеком, работа прерывается."""
+    with open(path, encoding="utf-8") as f:
+        review = json.load(f)
+    by_order = {s["order"]: dict(s) for s in sections}
+    for e in review["entries"]:
+        s = by_order.get(e["order"])
+        if not s or any(s[k] != e[k] for k in ("section_id", "name_as_in_source", "source_page")):
+            raise ValueError(f"ручная проверка №{e['order']} не соответствует извлечённой записи")
+        if "start_point" in e:
+            s["start_point"], s["end_point"] = e["start_point"], e["end_point"]
+        if not s["start_point"] or not s["end_point"]:
+            raise ValueError(f"№{e['order']}: после ручной проверки нет начала или конца")
+        s["verification_notes"] = ["Автоматическая проверка: " + n for n in s["verification_notes"]] + [e["note"]]
+        s["verification_status"] = "OK"
+    return [by_order[s["order"]] for s in sections]
+
+
 def pdftotext_count(pdf_path: str) -> int | None:
     """Независимый подсчёт: сколько строк текста начинается с длины и содержит « -- » или категорию (через pdftotext -layout)."""
     if not shutil.which("pdftotext"):
@@ -158,7 +181,7 @@ def content_hash(sections: list[dict]) -> str:
 
 def build_database(pdf_path: str) -> tuple[dict, list[dict], int | None]:
     rows, ignored = extract_rows(pdf_path)
-    sections = build_sections(rows)
+    sections = apply_manual_review(build_sections(rows))
     with __import__("pdfplumber").open(pdf_path) as pdf:
         pages = len(pdf.pages)
     review = [s for s in sections if s["verification_status"] != "OK"]
@@ -166,7 +189,8 @@ def build_database(pdf_path: str) -> tuple[dict, list[dict], int | None]:
     edition.update({
         "source": {"file": "official/itd/source/" + os.path.basename(pdf_path), "sha256": sha256(pdf_path), "pages": pages,
                    "publisher_note": "PDF «Source: MF, KAS»; хранится как неизменяемый исторический источник"},
-        "extraction": {"tool": "official/itd/extract_official_sections.py", "method": "pdfplumber, колонки по координатам x"},
+        "extraction": {"tool": "official/itd/extract_official_sections.py", "method": "pdfplumber, колонки по координатам x",
+                       "manual_review": "official/itd/" + os.path.basename(MANUAL_REVIEW)},
         "verification": {"sections_total": len(sections), "sections_ok": len(sections) - len(review),
                          "sections_review": len(review), "total_length_m": sum(s["length_m"] or 0 for s in sections),
                          "content_sha256": content_hash(sections)},
@@ -199,12 +223,14 @@ def compare_with_existing(sections: list[dict], existing_path: str) -> tuple[lis
                    "existing_total_m": sum(s["m"] for s in old)}
 
 
-def write_reports(db: dict, ignored: list[dict], alt_count: int | None, out_dir: str, existing_path: str) -> None:
+def write_reports(db: dict, initial: list[dict], ignored: list[dict], alt_count: int | None, out_dir: str, existing_path: str) -> None:
     ed = db["editions"][0]
     secs = ed["sections"]
     os.makedirs(out_dir, exist_ok=True)
     review = [s for s in secs if s["verification_status"] != "OK"]
-    diffs, cmp_ = compare_with_existing(secs, existing_path)
+    diffs, cmp_ = compare_with_existing(initial, existing_path)     # расхождения первоначального извлечения
+    current = {s["order"]: s for s in secs}
+    key = {"start": "start_point", "end": "end_point", "road": "road_number", "category": "road_category", "length_m": "length_m"}
     with open(os.path.join(out_dir, "review_list.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["order", "section_id", "page", "road", "length_m", "name_as_in_source", "notes"])
@@ -213,8 +239,16 @@ def write_reports(db: dict, ignored: list[dict], alt_count: int | None, out_dir:
                         " | ".join(s["verification_notes"])])
     with open(os.path.join(out_dir, "diff_vs_toll_sections.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["order", "field", "pdf_value", "toll_sections_json_value", "pdf_page", "pdf_name"])
-        w.writerows(diffs)
+        w.writerow(["order", "field", "pdf_value", "toll_sections_json_value", "pdf_page", "pdf_name", "current_value", "explanation"])
+        for d in diffs:
+            now = current[d[0]][key[d[1]]]
+            if d[2] is None and now == d[3]:
+                why = "Разделитель « -- » разорван переносом строки; после ручной сверки с PDF значение заполнено и совпадает со старым файлом."
+            elif now != d[3] and str(now).replace("( ", "(").replace(" .", ".") == d[3]:
+                why = "В самом PDF есть лишний пробел; официальная база сохраняет написание PDF, старый файл пробел убрал."
+            else:
+                why = "Не разобрано: нужна ручная проверка."
+            w.writerow(d + [now, why])
     cat = Counter(s["road_category"] for s in secs)
     km: Counter = Counter()
     for s in secs:
@@ -232,10 +266,16 @@ def write_reports(db: dict, ignored: list[dict], alt_count: int | None, out_dir:
          f"страницы идут по неубыванию: {'да' if pages == sorted(pages) else 'НЕТ'}",
          f"- Независимый подсчёт через pdftotext: " + (f"{alt_count} строк, " + ("совпадает" if alt_count == len(secs) else f"**РАСХОЖДЕНИЕ с {len(secs)}**")
                                                    if alt_count is not None else "pdftotext недоступен, проверка пропущена"),
+         "", "## Ручная проверка по PDF", "",
+         "Завершена: записи " + ", ".join(str(s["order"]) for s in secs if any("Ручная проверка" in n for n in s["verification_notes"]))
+         + " визуально сверены с PDF ITD (`manual_pdf_check.md`, решения: `../" + os.path.basename(MANUAL_REVIEW) + "`).",
+         "Первоначальные результаты (1027 OK, 10 REVIEW) сохранены в файлах `*_initial.*`.",
          "", "## Сверка с прежним scripts/toll_sections.json (только чтение)", ""]
     if cmp_["available"]:
+        now_diffs = compare_with_existing(secs, existing_path)[1]["differences"]
         L += [f"- Записей в toll_sections.json: {cmp_['existing_count']}; суммарная длина {cmp_['existing_total_m']} м",
-              f"- Расхождений по полям (дорога, категория, начало, конец, длина) при сравнении строка в строку: **{cmp_['differences']}**"
+              f"- Расхождений после ручной проверки: **{now_diffs}**",
+              f"- Расхождений первоначального извлечения (дорога, категория, начало, конец, длина), строка в строку: **{cmp_['differences']}**"
               + (" — см. `diff_vs_toll_sections.csv`" if diffs else "")]
     else:
         L.append("- toll_sections.json недоступен")
@@ -243,7 +283,7 @@ def write_reports(db: dict, ignored: list[dict], alt_count: int | None, out_dir:
     L += [f"- стр. {x['page']}: {x['text']}" for x in ignored] or ["- нет"]
     L += ["", "## Участки для ручной проверки", ""]
     L += [f"- №{s['order']} (стр. {s['source_page']}) {s['road_number']} {s['name_as_in_source']}: {'; '.join(s['verification_notes'])}" for s in review] or ["- нет"]
-    L += ["", "Значения автоматически не исправлялись.", ""]
+    L += ["", "Значения автоматически не исправлялись: начало и конец заполнены только по решениям ручной проверки.", ""]
     with open(os.path.join(out_dir, "verification_report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L))
 
@@ -273,7 +313,7 @@ def main(argv=None) -> int:
     with open(os.path.join(out_dir, "official_toll_sections.json"), "w", encoding="utf-8") as f:
         json.dump(db, f, ensure_ascii=False, indent=1)
         f.write("\n")
-    write_reports(db, ignored, alt, os.path.join(out_dir, "reports"), os.path.join(repo, "scripts", "toll_sections.json"))
+    write_reports(db, build_sections(extract_rows(pdf)[0]), ignored, alt, os.path.join(out_dir, "reports"), os.path.join(repo, "scripts", "toll_sections.json"))
     match_path = os.path.join(out_dir if a_given else os.path.join(repo, "official", "matching"), "osm_matching.json")
     write_matching_skeleton(db, match_path)
     v = db["editions"][0]["verification"]

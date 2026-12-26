@@ -9,6 +9,10 @@ official/
     source/list-of-toll-sections-in-e-toll-from-2026-02-01.pdf   исходный PDF, историческая копия, только чтение
     official_toll_sections.json                                  А. официальные данные (редакции ITD)
     extract_official_sections.py                                 скрипт извлечения PDF -> JSON + отчёты
+    manual_review_2026-02-01.json                                решения ручной проверки по PDF (скрипт извлечения их применяет)
+    verify_official_toll_sections.py                             независимый контролёр базы (только чтение)
+    reports/manual_pdf_check.md                                  отчёт ручной проверки
+    reports/*_initial.*                                          первоначальные отчёты до ручной проверки
     reports/verification_report.md                               отчёт проверки полноты и точности
     reports/review_list.csv                                      строки, которые надо проверить вручную
     reports/diff_vs_toll_sections.csv                            расхождения со старым scripts/toll_sections.json

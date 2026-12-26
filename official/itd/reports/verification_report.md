@@ -7,14 +7,20 @@
 - Участков извлечено: **1037**
 - Суммарная длина: **5873768** м (5873.768 км)
 - По категориям: A: 150 участков / 1411.999 км, G: 337 участков / 1220.848 км, S: 550 участков / 3240.921 км
-- Распознано надёжно (OK): 1027; требуют ручной проверки (REVIEW): 10
+- Распознано надёжно (OK): 1037; требуют ручной проверки (REVIEW): 0
 - Порядок: номера 1..1037 подряд без пропусков: да; страницы идут по неубыванию: да
 - Независимый подсчёт через pdftotext: 1037 строк, совпадает
+
+## Ручная проверка по PDF
+
+Завершена: записи 172, 186, 189, 236, 242, 351, 359, 365, 482, 1012 визуально сверены с PDF ITD (`manual_pdf_check.md`, решения: `../manual_review_2026-02-01.json`).
+Первоначальные результаты (1027 OK, 10 REVIEW) сохранены в файлах `*_initial.*`.
 
 ## Сверка с прежним scripts/toll_sections.json (только чтение)
 
 - Записей в toll_sections.json: 1037; суммарная длина 5873768 м
-- Расхождений по полям (дорога, категория, начало, конец, длина) при сравнении строка в строку: **24** — см. `diff_vs_toll_sections.csv`
+- Расхождений после ручной проверки: **6**
+- Расхождений первоначального извлечения (дорога, категория, начало, конец, длина), строка в строку: **24** — см. `diff_vs_toll_sections.csv`
 
 ## Строки PDF, не вошедшие в таблицу (заголовки, подписи, примечания)
 
@@ -24,15 +30,6 @@
 
 ## Участки для ручной проверки
 
-- №172 (стр. 5) DK50 Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) - - skrzyżowanie z drogą powiatową nr 4329W: название не делится на начало и конец по « -- » (частей: 1)
-- №186 (стр. 6) DK50 Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W) - - Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W): название не делится на начало и конец по « -- » (частей: 1)
-- №189 (стр. 6) DK50 Grębiszew (skrzyżowanie z drogą powiatową nr 2245W) - - Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W): название не делится на начало и конец по « -- » (частей: 1)
-- №236 (стр. 8) DK7 Myślenice, ul. Juliusza Słowackiego (skrzyżowanie z drogą wojewódzką nr 967) -- Myślenice, ul. Marszałka Józefa Piłsudskiego (skrzyżowanie z drogą powiatową nr 1977K): строка продолжается на следующей странице: проверить вручную
-- №242 (стр. 9) DK7 Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) - - Tarnówka (skrzyżowanie z drogą wojewódzką nr 955): название не делится на начало и конец по « -- » (частей: 1)
-- №351 (стр. 13) DK92 Topołowa (skrzyżowanie z drogą powiatową nr 3848W) - - Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W): название не делится на начало и конец по « -- » (частей: 1)
-- №359 (стр. 13) DK92 Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E) - - Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14): название не делится на начало и конец по « -- » (частей: 1)
-- №365 (стр. 14) DK92 Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F) - - Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137): название не делится на начало и конец по « -- » (частей: 1)
-- №482 (стр. 19) DK94 Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) - - Łańcut, ul. Józefa Piłsudskiego: название не делится на начало и конец по « -- » (частей: 1)
-- №1012 (стр. 32) S8 Domasław (skrzyżowanie z drogą powiatową nr 1971D) - - Węzeł Kobierzyce: название не делится на начало и конец по « -- » (частей: 1)
+- нет
 
-Значения автоматически не исправлялись.
+Значения автоматически не исправлялись: начало и конец заполнены только по решениям ручной проверки.

@@ -55,7 +55,8 @@ def test_names_are_kept_as_in_pdf_not_normalised():
 def test_row_continued_on_next_page_is_joined_and_flagged():
     s = {s["order"]: s for s in _db()["editions"][0]["sections"]}[236]
     assert s["name_as_in_source"].endswith("(skrzyżowanie z drogą powiatową nr 1977K)")
-    assert s["verification_status"] == "REVIEW" and s["source_page"] == 8
+    assert s["verification_status"] == "OK" and s["source_page"] == 8
+    assert any("Ручная проверка" in n for n in s["verification_notes"]) and s["start_point"] and s["end_point"]
 
 
 def test_text_above_the_length_line_stays_with_its_own_row():
@@ -64,14 +65,34 @@ def test_text_above_the_length_line_stays_with_its_own_row():
     assert by[237]["length_m"] == 760 and by[237]["name_as_in_source"].startswith("Myślenice, ul. Marszałka Józefa Piłsudskiego")
 
 
-def test_doubtful_rows_are_flagged_not_fixed():
+def test_manually_verified_rows_are_filled_and_keep_history():
     secs = _db()["editions"][0]["sections"]
     broken = [s["order"] for s in secs if " - - " in s["name_as_in_source"]]
     assert broken == [172, 186, 189, 242, 351, 359, 365, 482, 1012]
     for s in secs:
         if s["order"] in broken:
-            assert s["start_point"] is None and s["end_point"] is None and s["verification_status"] == "REVIEW"
-    assert sum(1 for s in secs if s["verification_status"] == "REVIEW") == 10
+            assert f'{s["start_point"]} - - {s["end_point"]}' == s["name_as_in_source"]
+            assert s["verification_status"] == "OK" and s["verification_notes"][0].startswith("Автоматическая проверка: ")
+    assert not [s for s in secs if s["verification_status"] != "OK"]
+
+
+def test_manual_review_stops_if_extracted_row_differs():
+    rows = [{"page": 5, "length_raw": "10", "name_lines": ["X - - Y"], "category_raw": "G", "road_raw": "DK50",
+             "continued_from_prev_page": False}]
+    with pytest.raises(ValueError):
+        ex.apply_manual_review(ex.build_sections(rows))
+
+
+def test_validator_passes_and_catches_a_changed_value(tmp_path):
+    import shutil
+    import subprocess
+    shutil.copytree(ROOT / "official", tmp_path / "official")
+    cmd = [sys.executable, str(ROOT / "official" / "itd" / "verify_official_toll_sections.py"), "--root", str(tmp_path)]
+    assert subprocess.run(cmd, capture_output=True).returncode == 0
+    p = tmp_path / "official" / "itd" / "official_toll_sections.json"
+    p.write_text(p.read_text("utf-8").replace("Węzeł Tuszyn", "Węzeł Tuszyń", 1), "utf-8")
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 1 and "[ERROR] content_sha256" in r.stdout
 
 
 def test_build_sections_flags_bad_rows_without_fixing_them():

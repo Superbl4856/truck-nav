@@ -1,0 +1,31 @@
+{
+  "checked_at_utc": "2026-12-26T20:23:18.602830+00:00",
+  "edition_id": "2026-02-01",
+  "json_file": "/home/claude/truck-nav/official/itd/official_toll_sections.json",
+  "pdf_file": "/home/claude/truck-nav/official/itd/source/list-of-toll-sections-in-e-toll-from-2026-02-01.pdf",
+  "pdf_sha256_actual": "238a4f6e1209703e1ce54a43fbc7c634135f65b4d99573f1ef0dab9f62911218",
+  "sections_total": 1037,
+  "sections_ok": 1027,
+  "sections_review": 10,
+  "total_length_m": 5873768,
+  "category_counts": {
+    "A": 150,
+    "G": 337,
+    "S": 550
+  },
+  "review_orders": [
+    172,
+    186,
+    189,
+    236,
+    242,
+    351,
+    359,
+    365,
+    482,
+    1012
+  ],
+  "errors": [],
+  "warnings": [],
+  "passed": true
+}

@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 EXPECTED = {
     "edition_id": "2026-02-01",
     "sections_total": 1037,
-    "sections_ok": 1027,
-    "sections_review": 10,
+    "sections_ok": 1037,
+    "sections_review": 0,
     "total_length_m": 5_873_768,
     "category_counts": {"A": 150, "G": 337, "S": 550},
     "source_sha256": (
@@ -33,9 +33,16 @@ EXPECTED = {
     ),
 }
 
-EXPECTED_REVIEW_ORDERS = {
+EXPECTED_REVIEW_ORDERS: set[int] = set()
+
+MANUALLY_VERIFIED_ORDERS = {
     172, 186, 189, 236, 242,
     351, 359, 365, 482, 1012,
+}
+
+REVIEW_CSV_COLUMNS = {
+    "order", "section_id", "page", "road", "length_m",
+    "name_as_in_source", "notes",
 }
 
 REQUIRED_FIELDS = {
@@ -178,6 +185,7 @@ def main() -> int:
     categories = Counter()
     statuses = Counter()
     review_orders = set()
+    osm_field_sections = 0
 
     for index, section in enumerate(sections, start=1):
         if not isinstance(section, dict):
@@ -241,6 +249,7 @@ def main() -> int:
         }
         present_forbidden = forbidden_keys.intersection(section.keys())
         if present_forbidden:
+            osm_field_sections += 1
             errors.append(
                 f"Section {index}: OSM fields found: "
                 f"{sorted(present_forbidden)}"
@@ -272,19 +281,49 @@ def main() -> int:
 
     check(
         statuses["OK"] == EXPECTED["sections_ok"],
-        "OK count equals 1027",
+        "OK count equals 1037",
         errors,
     )
 
     check(
         statuses["REVIEW"] == EXPECTED["sections_review"],
-        "REVIEW count equals 10",
+        "REVIEW count equals 0",
         errors,
     )
 
     check(
         review_orders == EXPECTED_REVIEW_ORDERS,
-        "REVIEW entries match the expected ten order numbers",
+        "No REVIEW entries remain",
+        errors,
+    )
+
+    filled = {
+        s.get("order") for s in sections
+        if isinstance(s, dict) and s.get("start_point") and s.get("end_point")
+    }
+    check(
+        MANUALLY_VERIFIED_ORDERS <= filled,
+        "All ten manually verified entries have start and end points",
+        errors,
+    )
+
+    check(
+        osm_field_sections == 0,
+        "No OSM geometry or identifiers in official sections",
+        errors,
+    )
+
+    canonical = json.dumps(
+        sections,
+        ensure_ascii=False,
+        sort_keys=True
+    ).encode("utf-8")
+
+    actual_content_sha256 = hashlib.sha256(canonical).hexdigest()
+
+    check(
+        actual_content_sha256 == verification.get("content_sha256"),
+        "content_sha256 matches official sections",
         errors,
     )
 
@@ -350,6 +389,13 @@ def main() -> int:
             ) as stream:
                 reader = csv.DictReader(stream, delimiter=";")
                 review_rows = list(reader)
+                columns = set(reader.fieldnames or [])
+
+            check(
+                REVIEW_CSV_COLUMNS <= columns,
+                "Review CSV has the expected header",
+                errors,
+            )
 
             csv_orders = {
                 int(row["order"])
@@ -359,7 +405,7 @@ def main() -> int:
 
             check(
                 csv_orders == EXPECTED_REVIEW_ORDERS,
-                "Review CSV contains exactly the ten expected records",
+                "Review CSV contains no records",
                 errors,
             )
 
@@ -486,14 +532,14 @@ def main() -> int:
 
     lines.extend([
         "",
-        "## Manual review required",
+        "## Scope of this check",
         "",
         "The script checks structural consistency only. "
         "It does not certify that source names and lengths visually "
-        "match the PDF. The ten REVIEW entries must be checked "
-        "against the original PDF pages.",
+        "match the PDF. The ten formerly disputed entries were checked "
+        "visually against the PDF: see `manual_pdf_check.md`.",
         "",
-        "See `independent_review_export.csv`.",
+        "Entries still in REVIEW are listed in `independent_review_export.csv`.",
         "",
     ])
 

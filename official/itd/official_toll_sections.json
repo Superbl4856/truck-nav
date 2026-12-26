@@ -16,14 +16,15 @@
    },
    "extraction": {
     "tool": "official/itd/extract_official_sections.py",
-    "method": "pdfplumber, колонки по координатам x"
+    "method": "pdfplumber, колонки по координатам x",
+    "manual_review": "official/itd/manual_review_2026-02-01.json"
    },
    "verification": {
     "sections_total": 1037,
-    "sections_ok": 1027,
-    "sections_review": 10,
+    "sections_ok": 1037,
+    "sections_review": 0,
     "total_length_m": 5873768,
-    "content_sha256": "d121b7c917691a4605967d85f53e5c1e02e1dba185be19a0efba561f08451e36"
+    "content_sha256": "c4d085c9d2b7d1bc876308508bd22208f4e04dee4a17383d0494715d2d1ee4e0"
    },
    "sections": [
     {
@@ -2814,17 +2815,18 @@
      "road_category": "G",
      "road_number": "DK50",
      "name_as_in_source": "Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) - - skrzyżowanie z drogą powiatową nr 4329W",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Stanisławów (skrzyżowanie z drogą wojewódzką nr 637)",
+     "end_point": "skrzyżowanie z drogą powiatową nr 4329W",
      "length_m": 14460,
      "source_page": 5,
      "source_name_lines": [
       "Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) -",
       "- skrzyżowanie z drogą powiatową nr 4329W"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -3060,8 +3062,8 @@
      "road_category": "G",
      "road_number": "DK50",
      "name_as_in_source": "Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W) - - Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W)",
+     "end_point": "Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)",
      "length_m": 9613,
      "source_page": 6,
      "source_name_lines": [
@@ -3069,9 +3071,10 @@
       "- Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową",
       "nr 4202W)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -3114,8 +3117,8 @@
      "road_category": "G",
      "road_number": "DK50",
      "name_as_in_source": "Grębiszew (skrzyżowanie z drogą powiatową nr 2245W) - - Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Grębiszew (skrzyżowanie z drogą powiatową nr 2245W)",
+     "end_point": "Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)",
      "length_m": 5230,
      "source_page": 6,
      "source_name_lines": [
@@ -3123,9 +3126,10 @@
       "- Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego",
       "(skrzyżowanie z drogą powiatową nr 2222W)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -3932,9 +3936,10 @@
       "Józefa Piłsudskiego (skrzyżowanie z drogą powiatową nr",
       "1977K)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "строка продолжается на следующей странице: проверить вручную"
+      "Автоматическая проверка: строка продолжается на следующей странице: проверить вручную",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD (стр. 8–9); объединение строки, разорванной границей страниц, подтверждено."
      ]
     },
     {
@@ -4031,17 +4036,18 @@
      "road_category": "G",
      "road_number": "DK7",
      "name_as_in_source": "Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) - - Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Głogoczów (skrzyżowanie z drogą powiatową nr 1938K)",
+     "end_point": "Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)",
      "length_m": 4810,
      "source_page": 9,
      "source_name_lines": [
       "Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) -",
       "- Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -5857,8 +5863,8 @@
      "road_category": "G",
      "road_number": "DK92",
      "name_as_in_source": "Topołowa (skrzyżowanie z drogą powiatową nr 3848W) - - Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Topołowa (skrzyżowanie z drogą powiatową nr 3848W)",
+     "end_point": "Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)",
      "length_m": 9800,
      "source_page": 13,
      "source_name_lines": [
@@ -5866,9 +5872,10 @@
       "- Bramki, ul. Północna (skrzyżowanie z drogą powiatową",
       "nr 4115W)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -6001,8 +6008,8 @@
      "road_category": "G",
      "road_number": "DK92",
      "name_as_in_source": "Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E) - - Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E)",
+     "end_point": "Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)",
      "length_m": 9510,
      "source_page": 13,
      "source_name_lines": [
@@ -6010,9 +6017,10 @@
       "- Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr",
       "14)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -6109,8 +6117,8 @@
      "road_category": "G",
      "road_number": "DK92",
      "name_as_in_source": "Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F) - - Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F)",
+     "end_point": "Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)",
      "length_m": 10960,
      "source_page": 14,
      "source_name_lines": [
@@ -6118,9 +6126,10 @@
       "- Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą",
       "wojewódzką nr 137)"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -8099,17 +8108,18 @@
      "road_category": "G",
      "road_number": "DK94",
      "name_as_in_source": "Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) - - Łańcut, ul. Józefa Piłsudskiego",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R)",
+     "end_point": "Łańcut, ul. Józefa Piłsudskiego",
      "length_m": 2417,
      "source_page": 19,
      "source_name_lines": [
       "Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) -",
       "- Łańcut, ul. Józefa Piłsudskiego"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
@@ -16663,17 +16673,18 @@
      "road_category": "S",
      "road_number": "S8",
      "name_as_in_source": "Domasław (skrzyżowanie z drogą powiatową nr 1971D) - - Węzeł Kobierzyce",
-     "start_point": null,
-     "end_point": null,
+     "start_point": "Domasław (skrzyżowanie z drogą powiatową nr 1971D)",
+     "end_point": "Węzeł Kobierzyce",
      "length_m": 1720,
      "source_page": 32,
      "source_name_lines": [
       "Domasław (skrzyżowanie z drogą powiatową nr 1971D) -",
       "- Węzeł Kobierzyce"
      ],
-     "verification_status": "REVIEW",
+     "verification_status": "OK",
      "verification_notes": [
-      "название не делится на начало и конец по « -- » (частей: 1)"
+      "Автоматическая проверка: название не делится на начало и конец по « -- » (частей: 1)",
+      "Ручная проверка 2026-12-26: запись визуально сверена с PDF ITD; разделитель « -- » разорван переносом строки, start_point и end_point заполнены по PDF."
      ]
     },
     {
