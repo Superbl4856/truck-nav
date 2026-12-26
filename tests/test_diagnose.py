@@ -112,7 +112,7 @@ def test_gap_is_reported_with_distance(tmp_path):
     text = text.replace('<way id="200"><nd ref="14"/><nd ref="13"/>', '<way id="200"><nd ref="13"/>')
     out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}], text)
     txt = (out / "toll_diagnostics.txt").read_text("utf-8")
-    assert "РАЗРЫВ" in txt and "разрыв" in txt
+    assert _rows(out)[0]["verdict"] == "РАЗРЫВ" and "зазор" in txt
 
 
 def _xml(nodes: dict, ways: list) -> str:
@@ -169,3 +169,137 @@ def test_correct_crossing_is_chosen_among_several(tmp_path):
     out = _run(tmp_path, [{"road": "S99", "from": "Cross (skrzyżowanie z drogą nr 77)", "to": "Węzeł Beta", "m": 2055}], text)
     r = _rows(out)[0]
     assert abs(int(r["found_m"]) - 2055) < 30 and r["verdict"] == "ОК"
+
+
+# ------------------------------------------------------------ географическая достоверность (ТЗ диагностики)
+T = [("highway", "trunk"), ("ref", "S99")]
+J = lambda nm: [("highway", "motorway_junction"), ("name", nm)]
+
+
+def _sec(frm, to, m, road="S99"):
+    return {"road": road, "from": frm, "to": to, "m": m}
+
+
+def test_same_name_in_two_regions_right_region_is_chosen(tmp_path):
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[7] = (52.0, 20.06, J("Beta"))
+    far = _line(lat=54.0, first=101)
+    far[107] = (54.0, 20.06, J("Beta"))
+    text = _xml({**nodes, **far}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3425)], text))[0]
+    assert r["verdict"] == "ОК" and abs(float(r["end_lat"]) - 52.0) < 0.01 and r["end_osm_id"] == "7"
+
+
+def test_tarczyn_does_not_pick_objects_from_another_region(tmp_path):
+    """«Tarczyn Północ» в OSM нет; в 222 км есть «Osiedle Północ» на той же S99. Привязывать к нему нельзя."""
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[11] = (52.0, 20.10, J("Beta"))
+    far = _line(lat=54.0, first=101)
+    far[106] = (54.0, 20.05, J("Osiedle Północ"))
+    text = _xml({**nodes, **far}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), T)])
+    out = _run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Tarczyn Północ", 3425), _sec("Węzeł Tarczyn Północ", "Węzeł Beta", 4795)], text)
+    r = _rows(out)
+    assert r[0]["verdict"] == "НЕТ ПРИВЯЗКИ" and r[0]["end_lat"] == ""
+    assert r[1]["verdict"] == "НЕТ ПРИВЯЗКИ"
+    assert "Osiedle Północ" in r[0]["rejected_alt"]
+
+
+def test_junction_name_repeated_three_times_chooses_by_length(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa"))
+    for k in (3, 6, 10):
+        nodes[k] = (52.0, 20 + 0.01 * (k - 1), J("Wielki"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    out = _run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Wielki", 3425)], text)
+    r = _rows(out)[0]
+    assert r["verdict"] == "ОК" and r["end_osm_id"] == "6"
+    jr = (out / "toll_diagnostics_junctions.csv").read_text("utf-8-sig")
+    assert jr.count("Wielki") >= 3 and "выбран" in jr
+
+
+def test_junction_beats_place_only_when_closer_by_rank(tmp_path):
+    nodes = _line()
+    nodes[100] = (52.0013, 20.01, J("Alfa"))                              # развязка ~145 м от дороги
+    nodes[101] = (52.0005, 20.01, [("place", "village"), ("name", "Alfa")])  # деревня 55 м, но надбавка 300 м
+    nodes[6] = (52.0, 20.05, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 2740)], text))[0]
+    assert r["match_a"].startswith("junction/")
+
+
+def test_ten_metre_gap_is_reported_as_gap_not_ok(tmp_path):
+    nodes = {k: (52.0, 20 + 0.01 * k, []) for k in range(1, 6)}
+    nodes.update({k: (52.0, 20 + 0.01 * (k - 6) + 0.0501 + 0.0001 * 0, []) for k in range(6, 11)})
+    nodes[2] = (52.0, 20.02, J("Alfa")); nodes[9] = (52.0, 20.0801 + 0.0, J("Beta"))
+    nodes[6] = (52.0, 20.05 + 0.00015, [])   # 10 м от узла 5 (20.05), но другой id
+    for k in range(7, 11):
+        nodes[k] = (52.0, 20.05 + 0.00015 + 0.01 * (k - 6), [])
+    nodes[9] = (52.0, 20.05 + 0.00015 + 0.03, J("Beta"))
+    text = _xml(nodes, [(10, [1, 2, 3, 4, 5], T), (11, [6, 7, 8, 9, 10], T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 2740)], text))[0]
+    assert r["verdict"] == "РАЗРЫВ" and 0 < int(r["gap_m"]) < 30 and r["gap_lat"] != ""
+    assert "общего узла нет" in r["why"] and "#10" in r["why"] and "#11" in r["why"]
+
+
+def test_junction_of_neighbouring_road_is_not_accepted(tmp_path):
+    nodes = _line()
+    other = _line(lat=52.001, first=101)
+    other[102] = (52.001, 20.01, J("Alfa")); other[107] = (52.001, 20.06, J("Beta"))
+    t2 = [("highway", "trunk"), ("ref", "S98")]
+    text = _xml({**nodes, **other}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), t2)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3425)], text))[0]
+    assert r["verdict"] != "ОК" and r["verdict"] == "НЕТ ПРИВЯЗКИ" and "другой дороге" in r["rejected_alt"]
+
+
+def test_straight_line_much_longer_than_official_rejects_pair(tmp_path):
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[8] = (52.0, 20.07, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 1000)], text))[0]
+    assert r["verdict"] == "НЕТ ПРИВЯЗКИ" and r["start_lat"] == "" and "прямая" in r["rejected_alt"]
+
+
+def test_name_without_city_is_never_ok(tmp_path):
+    nodes = _line()
+    nodes[2] = (52.0, 20.01, J("Alfa")); nodes[7] = (52.0, 20.06, J("Chwarzno"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Gdynia Chwarzno", 3425)], text))[0]
+    assert r["verdict"] == "СОМНИТЕЛЬНО" and "не по точному названию" in r["why"]
+    # а если такой объект стоит в другом регионе, привязки нет вообще
+    far = _line(lat=54.0, first=101); far[107] = (54.0, 20.06, J("Chwarzno"))
+    nodes.pop(7)
+    text = _xml({**nodes, **far}, [(10, list(range(1, 12)), T), (11, list(range(101, 112)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Gdynia Chwarzno", 3425)], text))[0]
+    assert r["verdict"] == "НЕТ ПРИВЯЗКИ"
+
+
+def test_right_length_but_far_snap_is_not_ok(tmp_path):
+    nodes = _line()
+    nodes[100] = (52.0108, 20.01, J("Alfa")); nodes[101] = (52.0108, 20.06, J("Beta"))
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3425)], text))[0]
+    assert r["verdict"] == "СОМНИТЕЛЬНО" and "далеко от дороги" in r["why"]
+
+
+def test_two_distinct_plausible_places_make_it_ambiguous(tmp_path):
+    nodes = _line()
+    nodes[1] = (52.0, 20.0, J("Alfa"))
+    nodes[6] = (52.0, 20.05, J("Beta")); nodes[7] = (52.0, 20.06, J("Beta"))   # 685 м друг от друга, обе по длине +-10%
+    text = _xml(nodes, [(10, list(range(1, 12)), T)])
+    r = _rows(_run(tmp_path, [_sec("Węzeł Alfa", "Węzeł Beta", 3770)], text))[0]
+    assert r["verdict"] == "СОМНИТЕЛЬНО" and "неоднозначно" in r["why"]
+
+
+def test_new_columns_prev_file_and_reports(tmp_path):
+    out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}])
+    header = (out / "toll_diagnostics_sections.csv").read_text("utf-8-sig").splitlines()[0].split(";")
+    for c in ("start_lat", "end_osm_id", "rejected_alt", "path_ways", "gap_m", "geo", "verdict"):
+        assert c in header
+    assert (out / "toll_diagnostics_gdansk_gdynia.txt").exists() and (out / "toll_diagnostics_changes.txt").exists()
+    # старый файл без колонки geo сохраняется как _prev, и сравнение его видит
+    old = out / "toll_diagnostics_sections.csv"
+    old.write_text("road;from;to;official_m;verdict;match_a;match_b\nS99;Węzeł Alfa;Węzeł Beta;2740;СОМНИТЕЛЬНО;x;y\n", "utf-8-sig")
+    osm = tmp_path / "t.osm"; secs = tmp_path / "s.json"
+    assert dg.main([str(osm), str(secs), str(out)]) == 0
+    assert (out / "toll_diagnostics_sections_prev.csv").exists()
+    assert "СОМНИТЕЛЬНО -> ОК" in (out / "toll_diagnostics_changes.txt").read_text("utf-8")
