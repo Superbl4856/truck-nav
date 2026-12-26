@@ -234,12 +234,15 @@ def anchor_report(text: str, g: Graph, osm: dict, idx: dict, cross_nodes: dict) 
     cands = []
     for kind, val in rs.parse_anchor(text):
         if kind == "cross":
-            nodes = [n for n in cross_nodes.get(val, ()) if n in g.pos]
-            if nodes:
-                n = nodes[0]
+            nodes = sorted(n for n in cross_nodes.get(val, ()) if n in g.pos)
+            reps: list[int] = []
+            for n in nodes:  # узлы одного перекрёстка (ближе 250 м) считаем одним пересечением
+                if all(rs.dist_m(g.pos[n], g.pos[r]) > 250 for r in reps):
+                    reps.append(n)
+            for n in reps[:12]:
                 cands.append({"kind": kind, "cls": "пересечение", "name": f"дорога {val}", "lat": g.pos[n][0],
                               "lon": g.pos[n][1], "ref": val, "node": n, "snap": 0.0})
-            else:
+            if not reps:
                 cands.append({"kind": kind, "cls": "нет", "name": f"дорога {val}", "node": None, "snap": None})
             continue
         found = name_candidates(kind, val, osm, idx)
@@ -249,10 +252,42 @@ def anchor_report(text: str, g: Graph, osm: dict, idx: dict, cross_nodes: dict) 
             n, d = g.nearest((it["lat"], it["lon"]), 3000 if kind == "place" else 1500)
             cands.append({"kind": kind, "cls": it["cls"], "name": it["name"], "lat": it["lat"], "lon": it["lon"],
                           "ref": it.get("ref", ""), "node": n, "snap": d})
-    order = {"точное": 0, "пересечение": 0}
     good = [c for c in cands if c["node"] is not None]
-    good.sort(key=lambda c: (c["kind"] == "place", order.get(c["cls"], 1), c["snap"]))
-    return {"cands": cands, "best": good[0] if good else None}
+    for c in good:
+        c["rank"] = rank(c)
+    good.sort(key=lambda c: c["rank"])
+    return {"cands": cands, "good": good, "best": good[0] if good else None}
+
+
+CLS_PENALTY = {"точное": 0.0, "пересечение": 0.0, "без города": 600.0}
+
+
+def rank(c: dict) -> float:
+    """Чем меньше, тем обоснованнее привязка: расстояние до дороги плюс штраф за неточное название.
+    Центр населённого пункта обычно дальше от дороги, чем сама развязка, поэтому у него небольшая надбавка 300 м.
+    Далёкая развязка не вытесняет значительно более близкую точку: решает сумма, а не тип."""
+    return c["snap"] + CLS_PENALTY.get(c["cls"], 1000.0) + (300.0 if c["kind"] == "place" else 0.0)
+
+
+def choose_pair(g: Graph, A: dict, B: dict, m: float):
+    """Выбор пары (начало, конец) среди лучших кандидатов: учитываем географию участка, то есть насколько
+    длина пути между точками близка к официальной, плюс обоснованность каждой привязки."""
+    la, lb = A["good"][:6], B["good"][:6]
+    best = None
+    for ca in la:
+        for cb in lb:
+            res = []
+            for src, dst, lab in ((ca["node"], cb["node"], "вперёд"), (cb["node"], ca["node"], "назад")):
+                p = path(g, src, dst)
+                if p:
+                    res.append((lab, p))
+            if not res:
+                continue
+            lab, p = min(res, key=lambda x: abs(x[1][0] - m))
+            score = abs(p[0] - m) + ca["rank"] + cb["rank"]
+            if best is None or score < best[0]:
+                best = (score, ca, cb, res)
+    return best, len(la) * len(lb)
 
 
 def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any_g: Graph) -> dict:
@@ -268,10 +303,13 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
     B = anchor_report(sec["to"], g, osm, idx, cross_nodes)
     row["A"], row["B"] = A, B
     a, b = A["best"], B["best"]
+    pair, npairs = choose_pair(g, A, B, sec["m"]) if a and b else (None, 0)
+    if pair:
+        _, a, b, _ = pair
     row["snap_a"] = None if not a else round(a["snap"])
     row["snap_b"] = None if not b else round(b["snap"])
-    row["match_a"] = f'{a["cls"]}:{a["name"]}' if a else "нет"
-    row["match_b"] = f'{b["cls"]}:{b["name"]}' if b else "нет"
+    row["match_a"] = f'{a["kind"]}/{a["cls"]}:{a["name"]}' if a else "нет"
+    row["match_b"] = f'{b["kind"]}/{b["cls"]}:{b["name"]}' if b else "нет"
     if not a or not b:
         miss = [("начало", sec["from"]) for x in (a,) if not x] + [("конец", sec["to"]) for x in (b,) if not x]
         row.update(verdict="НЕТ НАЗВАНИЯ", why="не привязалось: " + "; ".join(f"{k} «{t}»" for k, t in miss) +
@@ -281,10 +319,8 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
     row["straight_m"] = round(rs.dist_m(g.pos[a["node"]], g.pos[b["node"]]))
     far = [x for x in (("начало", a), ("конец", b)) if x[1]["snap"] > SNAP_OK_M]
     res = []
-    for src, dst, lab in ((a["node"], b["node"], "вперёд"), (b["node"], a["node"], "назад")):
-        p = path(g, src, dst)
-        if p:
-            res.append((lab, p))
+    if pair:
+        res = pair[3]
     if not res:
         same = g.comp[a["node"]] == g.comp[b["node"]]
         if not same:
@@ -297,20 +333,20 @@ def analyse(sec: dict, osm: dict, idx: dict, cache: dict, cross_nodes: dict, any
     lab, (d, seq, per) = min(res, key=lambda x: abs(x[1][0] - sec["m"]))
     row["found_m"] = round(d)
     row["pct"] = round(100 * d / sec["m"], 1)
-    refs = Counter()
-    for wid in seq:
-        w = osm["all"][wid]
-        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
-    row["refs_on_path"] = "; ".join(f"{k}×{v}" for k, v in refs.most_common(4))
-    row["dir"] = lab
+    refs: Counter = Counter()
     own_m = rel_m = 0.0
-    for wid in seq:  # по какому признаку отрезок принадлежит дороге: свой ref или только relation
+    for wid, ln in per.items():  # per: метры по каждому отрезку карты, посчитанные по пройденным рёбрам, один раз
         w = osm["all"][wid]
-        ln = per[wid]
+        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += ln
         if tok in w["own_toks"]:
             own_m += ln
         else:
             rel_m += ln
+    assert abs(own_m + rel_m - d) < 1.0, "сумма метров по отрезкам должна равняться длине пути"
+    row["refs_on_path"] = "; ".join(f"{k}: {v / 1000:.2f} км" for k, v in refs.most_common(4))
+    row["dir"] = lab
+    if npairs > 1:
+        row["choice"] = f"выбрана пара из {npairs} возможных: путь ближе всего к официальной длине при обоснованной привязке"
     row["membership"] = f"свой ref={tok}: {own_m / 1000:.2f} км; только по relation {tok}: {rel_m / 1000:.2f} км"
     bad = []
     if abs(d - sec["m"]) / sec["m"] > LEN_OK:
@@ -376,11 +412,11 @@ def any_ref_try(sec: dict, osm: dict, idx: dict, any_g: Graph, cross_nodes: dict
     if not best:
         return "по любым дорогам пути нет"
     refs = Counter()
-    for wid in best[1]:
+    for wid, ln in best[2].items():
         w = osm["all"][wid]
-        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += 1
+        refs[("ref=" + (w["ref"] or "-")) + (" relation=" + ",".join(w["rel_ref"]) if w["rel_ref"] else "")] += ln
     return (f"по любым дорогам путь {round(best[0])} м = {100 * best[0] / sec['m']:.0f}% официальной; номера дорог на пути: "
-            + "; ".join(f"{k}×{v}" for k, v in refs.most_common(5)))
+            + "; ".join(f"{k}: {v / 1000:.2f} км" for k, v in refs.most_common(5)))
 
 
 # ---------------------------------------------------------------- отчёт
@@ -397,6 +433,8 @@ def section_block(row: dict) -> list[str]:
          f'    официально {row["official_m"]} м; найдено {row["found_m"]} м ({row["pct"]}%); прямая между точками {row["straight_m"]} м; '
          f'расстояние привязки: начало {row["snap_a"]} м, конец {row["snap_b"]} м',
          f'    ВЕРДИКТ: {row["verdict"]}. {row["why"]}']
+    if row.get("choice"):
+        L.append(f'    {row["choice"]}')
     if row.get("refs_on_path"):
         L.append(f'    на найденном пути (граф дороги {row["road"]}): {row["refs_on_path"]}')
         L.append(f'    принадлежность дороге: {row.get("membership", "")}')

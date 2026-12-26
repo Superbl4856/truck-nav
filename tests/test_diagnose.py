@@ -113,3 +113,59 @@ def test_gap_is_reported_with_distance(tmp_path):
     out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}], text)
     txt = (out / "toll_diagnostics.txt").read_text("utf-8")
     assert "РАЗРЫВ" in txt and "разрыв" in txt
+
+
+def _xml(nodes: dict, ways: list) -> str:
+    """nodes: id -> (lat, lon, [(k, v)]); ways: [(id, [node ids], [(k, v)])]."""
+    n = "".join(f'<node id="{i}" lat="{la}" lon="{lo}">' + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tg) + "</node>"
+                for i, (la, lo, tg) in nodes.items())
+    w = "".join(f'<way id="{i}">' + "".join(f'<nd ref="{x}"/>' for x in ids) +
+                "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tg) + "</way>" for i, ids, tg in ways)
+    return '<?xml version="1.0"?><osm version="0.6">' + n + w + "</osm>"
+
+
+def _line(count=11, lat=52.0, first=1):
+    return {first + k: (lat, 20 + 0.01 * k, []) for k in range(count)}
+
+
+def test_metres_are_counted_once_when_one_way_is_visited_twice(tmp_path):
+    """Путь: way A, потом короткая перемычка B, потом снова way A. Каждый метр считается один раз."""
+    nodes = {1: (52.0, 20.00, [("highway", "motorway_junction"), ("name", "Alfa")]),
+             2: (52.0, 20.01, []), 3: (52.03, 20.015, []), 4: (52.0, 20.02, []),
+             5: (52.0, 20.03, [("highway", "motorway_junction"), ("name", "Beta")]),
+             9: (52.0, 20.015, [])}
+    t = [("highway", "trunk"), ("ref", "S99")]
+    text = _xml(nodes, [(10, [1, 2, 3, 4, 5], t), (11, [2, 9, 4], t)])
+    out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2055}], text)
+    r = _rows(out)[0]
+    own = float(r["membership"].split("свой ref=S99: ")[1].split(" км")[0]) * 1000
+    assert abs(own - int(r["found_m"])) < 12       # метры по отрезкам = длина пути, без повторов
+    assert 1900 < int(r["found_m"]) < 2200         # путь не раздут повторным учётом way A
+
+
+def test_closer_place_wins_over_distant_junction(tmp_path):
+    nodes = _line()
+    nodes[100] = (52.0108, 20.01, [("highway", "motorway_junction"), ("name", "Alfa")])   # развязка в 1,2 км от дороги
+    nodes[101] = (52.0005, 20.01, [("place", "village"), ("name", "Alfa")])                 # деревня у самой дороги
+    nodes[6] = (52.0, 20.05, [("highway", "motorway_junction"), ("name", "Beta")])
+    t = [("highway", "trunk"), ("ref", "S99")]
+    text = _xml(nodes, [(10, list(range(1, 12)), t)])
+    out = _run(tmp_path, [{"road": "S99", "from": "Węzeł Alfa", "to": "Węzeł Beta", "m": 2740}], text)
+    r = _rows(out)[0]
+    assert r["match_a"].startswith("place/") and int(r["snap_a"]) < 300
+    assert r["verdict"] == "ОК"
+
+
+def test_correct_crossing_is_chosen_among_several(tmp_path):
+    """Дорога 77 пересекает S99 в двух местах (на 2 и на 3 шага от Beta). Берём то, что совпадает с официальной длиной,
+    а не «первый узел» (он был бы на 2 шага и дал бы 1370 м)."""
+    nodes = _line()
+    nodes[5] = (52.0, 20.04, [("highway", "motorway_junction"), ("name", "Beta")])
+    nodes[201] = (52.01, 20.02, [])
+    nodes[202] = (52.01, 20.07, [])
+    t = [("highway", "trunk"), ("ref", "S99")]
+    c = [("highway", "primary"), ("ref", "77")]
+    text = _xml(nodes, [(10, list(range(1, 12)), t), (20, [3, 201], c), (21, [8, 202], c)])
+    out = _run(tmp_path, [{"road": "S99", "from": "Cross (skrzyżowanie z drogą nr 77)", "to": "Węzeł Beta", "m": 2055}], text)
+    r = _rows(out)[0]
+    assert abs(int(r["found_m"]) - 2055) < 30 and r["verdict"] == "ОК"
