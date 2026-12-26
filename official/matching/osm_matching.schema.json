@@ -1,45 +1,361 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Сопоставление официальных участков e-TOLL с OSM",
-  "type": "object",
-  "required": ["schema_version", "official_source", "matches"],
-  "properties": {
-    "schema_version": {"type": "integer"},
-    "official_source": {"type": "string"},
-    "osm_extract": {"type": ["object", "null"], "description": "какой файл карты использован: имя, дата, sha256"},
-    "matches": {"type": "array", "items": {"$ref": "#/$defs/match"}}
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Сопоставление официальных участков e-TOLL с OSM",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "official_source",
+  "osm_extract",
+  "matches"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "integer"
   },
-  "$defs": {
-    "point": {
-      "type": ["object", "null"],
-      "properties": {
-        "osm_objects": {"type": "array", "items": {"type": "object", "properties": {
-          "type": {"enum": ["node", "way", "relation"]}, "id": {"type": "integer"}, "name": {"type": "string"}, "tags": {"type": "object"}}}},
-        "lat": {"type": "number"}, "lon": {"type": "number"},
-        "distance_to_official_point_m": {"type": "number", "description": "расстояние от найденного объекта до точки на дороге"},
-        "method": {"type": "string", "description": "точное название / название без города / пересечение / ..."},
-        "confidence": {"enum": ["high", "medium", "low", "none"]}
-      }
+  "official_source": {
+   "type": "string"
+  },
+  "osm_extract": {
+   "oneOf": [
+    {
+     "type": "null"
     },
-    "match": {
-      "type": "object",
-      "required": ["section_id", "edition_id", "status"],
-      "properties": {
-        "section_id": {"type": "string"},
-        "edition_id": {"type": "string"},
-        "status": {"enum": ["UNMATCHED", "MATCHED", "PARTIAL", "AMBIGUOUS", "REVIEW"]},
-        "failure_reason": {"type": ["string", "null"]},
-        "start": {"$ref": "#/$defs/point"},
-        "end": {"$ref": "#/$defs/point"},
-        "geometry": {"type": ["object", "null"], "properties": {
-          "way_ids": {"type": "array", "items": {"type": "integer"}},
-          "relation_ids": {"type": "array", "items": {"type": "integer"}},
-          "found_length_m": {"type": "number"},
-          "coordinates": {"type": "array"}}},
-        "method": {"type": ["string", "null"]},
-        "confidence": {"enum": ["high", "medium", "low", "none", null]},
-        "last_checked": {"type": ["string", "null"], "description": "дата последней проверки, ISO"}
+    {
+     "type": "object",
+     "required": [
+      "source",
+      "file",
+      "sha256",
+      "file_obtained"
+     ],
+     "properties": {
+      "source": {
+       "type": "string"
+      },
+      "file": {
+       "type": "string"
+      },
+      "size_bytes": {
+       "type": "integer"
+      },
+      "sha256": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{64}$"
+      },
+      "data_timestamp": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "file_obtained": {
+       "type": "string"
       }
+     }
     }
+   ]
+  },
+  "matches": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/match"
+   }
+  },
+  "official_edition_id": {
+   "type": "string"
+  },
+  "official_content_sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
   }
+ },
+ "$defs": {
+  "point": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "osm_objects": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "type": {
+        "enum": [
+         "node",
+         "way",
+         "relation"
+        ]
+       },
+       "id": {
+        "type": "integer"
+       },
+       "name": {
+        "type": "string"
+       },
+       "tags": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "lat": {
+     "type": "number"
+    },
+    "lon": {
+     "type": "number"
+    },
+    "distance_to_official_point_m": {
+     "type": "number",
+     "description": "расстояние от найденного объекта до точки на дороге"
+    },
+    "method": {
+     "type": "string",
+     "description": "точное название / название без города / пересечение / ..."
+    },
+    "confidence": {
+     "enum": [
+      "high",
+      "medium",
+      "low",
+      "none"
+     ]
+    }
+   }
+  },
+  "match": {
+   "type": "object",
+   "required": [
+    "section_id",
+    "edition_id",
+    "status"
+   ],
+   "properties": {
+    "section_id": {
+     "type": "string",
+     "pattern": "^ITD-\\d{4}-\\d{2}-\\d{2}-\\d{4}$"
+    },
+    "edition_id": {
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "UNMATCHED",
+      "MATCHED",
+      "PARTIAL",
+      "AMBIGUOUS",
+      "REVIEW"
+     ]
+    },
+    "failure_reason": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "start": {
+     "$ref": "#/$defs/point"
+    },
+    "end": {
+     "$ref": "#/$defs/point"
+    },
+    "geometry": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "required": [
+      "way_ids",
+      "relation_ids",
+      "found_length_m",
+      "directions"
+     ],
+     "properties": {
+      "way_ids": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 1
+      },
+      "relation_ids": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       }
+      },
+      "found_length_m": {
+       "type": "number"
+      },
+      "directions": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 2,
+       "items": {
+        "type": "object",
+        "required": [
+         "direction",
+         "way_ids",
+         "found_length_m",
+         "coordinates"
+        ],
+        "properties": {
+         "direction": {
+          "enum": [
+           "A->B",
+           "B->A"
+          ]
+         },
+         "way_ids": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          },
+          "minItems": 1
+         },
+         "relation_ids": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          }
+         },
+         "found_length_m": {
+          "type": "number"
+         },
+         "length_ratio": {
+          "type": "number"
+         },
+         "own_ref_share": {
+          "type": "number"
+         },
+         "coordinates": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+           "type": "array",
+           "prefixItems": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "number"
+            }
+           ],
+           "minItems": 2,
+           "maxItems": 2
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "method": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "confidence": {
+     "enum": [
+      "high",
+      "medium",
+      "low",
+      "none",
+      null
+     ]
+    },
+    "last_checked": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "дата последней проверки, ISO"
+    },
+    "reasons": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "alternatives": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "checks": {
+     "type": "object"
+    },
+    "gap": {
+     "type": "object"
+    },
+    "source": {
+     "type": "object",
+     "required": [
+      "file",
+      "sha256",
+      "obtained"
+     ]
+    }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "status": {
+        "const": "UNMATCHED"
+       }
+      }
+     },
+     "then": {
+      "properties": {
+       "geometry": {
+        "type": "null"
+       }
+      },
+      "required": [
+       "failure_reason"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "status": {
+        "const": "MATCHED"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "start",
+       "end",
+       "geometry",
+       "source",
+       "checks"
+      ],
+      "properties": {
+       "geometry": {
+        "type": "object"
+       },
+       "start": {
+        "type": "object"
+       },
+       "end": {
+        "type": "object"
+       },
+       "confidence": {
+        "enum": [
+         "high",
+         "medium"
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
 }

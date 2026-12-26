@@ -302,6 +302,15 @@ def write_matching_skeleton(db: dict, path: str) -> None:
         f.write("\n")
 
 
+def has_results(path: str) -> bool:
+    """True, если в файле уже лежат настоящие результаты сопоставления: их повторное извлечение перезаписывать не должно."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("osm_extract") is not None
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv=None) -> int:
     a = (argv if argv is not None else sys.argv[1:])
     a_given = len(a) > 1
@@ -315,7 +324,8 @@ def main(argv=None) -> int:
         f.write("\n")
     write_reports(db, build_sections(extract_rows(pdf)[0]), ignored, alt, os.path.join(out_dir, "reports"), os.path.join(repo, "scripts", "toll_sections.json"))
     match_path = os.path.join(out_dir if a_given else os.path.join(repo, "official", "matching"), "osm_matching.json")
-    write_matching_skeleton(db, match_path)
+    if not has_results(match_path):
+        write_matching_skeleton(db, match_path)
     v = db["editions"][0]["verification"]
     print(f"участков {v['sections_total']}, сумма {v['total_length_m']} м, REVIEW {v['sections_review']}")
     return 0
