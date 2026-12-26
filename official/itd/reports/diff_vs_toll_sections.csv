@@ -1,0 +1,25 @@
+﻿order;field;pdf_value;toll_sections_json_value;pdf_page;pdf_name
+172;start;;Stanisławów (skrzyżowanie z drogą wojewódzką nr 637);5;Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) - - skrzyżowanie z drogą powiatową nr 4329W
+172;end;;skrzyżowanie z drogą powiatową nr 4329W;5;Stanisławów (skrzyżowanie z drogą wojewódzką nr 637) - - skrzyżowanie z drogą powiatową nr 4329W
+186;start;;Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W);6;Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W) - - Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)
+186;end;;Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W);6;Ogrodniki (skrzyżowanie z drogą powiatową nr 4209W) - - Sadowne, ul. Wiejska (skrzyżowanie z drogą powiatową nr 4202W)
+189;start;;Grębiszew (skrzyżowanie z drogą powiatową nr 2245W);6;Grębiszew (skrzyżowanie z drogą powiatową nr 2245W) - - Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)
+189;end;;Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W);6;Grębiszew (skrzyżowanie z drogą powiatową nr 2245W) - - Mińsk Mazowiecki, ul. Aureliusza Chróścielewskiego (skrzyżowanie z drogą powiatową nr 2222W)
+242;start;;Głogoczów (skrzyżowanie z drogą powiatową nr 1938K);9;Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) - - Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)
+242;end;;Tarnówka (skrzyżowanie z drogą wojewódzką nr 955);9;Głogoczów (skrzyżowanie z drogą powiatową nr 1938K) - - Tarnówka (skrzyżowanie z drogą wojewódzką nr 955)
+324;start;Kłomnice, ul. Zdrowska ( skrzyżowanie z drogą powiatową nr 1070S);Kłomnice, ul. Zdrowska (skrzyżowanie z drogą powiatową nr 1070S);12;Kłomnice, ul. Zdrowska ( skrzyżowanie z drogą powiatową nr 1070S) -- Witowice, ul. Główna (skrzyżowanie z drogą powiatową nr 1034S)
+325;start;Kamieńsk, ul . Ludowa;Kamieńsk, ul. Ludowa;12;Kamieńsk, ul . Ludowa -- Kletnia, ul. Dworcowa (skrzyżowanie z drogą powiatową nr 3931E)
+330;end;Kamieńsk, ul . Ludowa;Kamieńsk, ul. Ludowa;12;Kamieńsk, ul. Głowackiego (skrzyżowanie z drogą wojewódzką 484) -- Kamieńsk, ul . Ludowa
+331;start;Radomsko, ul . Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42);Radomsko, ul. Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42);12;Radomsko, ul . Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42) -- Radomsko, ul. Brzeźnicka (skrzyżowanie z drogą krajową nr 42)
+333;end;Kłomnice, ul. Zdrowska ( skrzyżowanie z drogą powiatową nr 1070S);Kłomnice, ul. Zdrowska (skrzyżowanie z drogą powiatową nr 1070S);12;Widzów, ul. Żwirki i Wigury -- Kłomnice, ul. Zdrowska ( skrzyżowanie z drogą powiatową nr 1070S)
+335;end;Radomsko, ul . Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42);Radomsko, ul. Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42);12;Blok Dobryszyce, Rondo, ul. Dobryszycka (skrzyżowanie z drogą 3509E) -- Radomsko, ul . Adama Mickiewicza (skrzyżowanie z drogą krajową nr 42)
+351;start;;Topołowa (skrzyżowanie z drogą powiatową nr 3848W);13;Topołowa (skrzyżowanie z drogą powiatową nr 3848W) - - Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)
+351;end;;Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W);13;Topołowa (skrzyżowanie z drogą powiatową nr 3848W) - - Bramki, ul. Północna (skrzyżowanie z drogą powiatową nr 4115W)
+359;start;;Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E);13;Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E) - - Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)
+359;end;;Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14);13;Nowe Zduny (skrzyżowanie z drogą gminną nr 105421E) - - Łowicz, ul. Zamkowa (skrzyżowanie z drogą krajową nr 14)
+365;start;;Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F);14;Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F) - - Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)
+365;end;;Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137);14;Lutol Suchy (skrzyżowanie z droga powiatową nr 1213F) - - Trzciel, ul. Tadeusza Kościuszki (skrzyżowanie z drogą wojewódzką nr 137)
+482;start;;Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R);19;Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) - - Łańcut, ul. Józefa Piłsudskiego
+482;end;;Łańcut, ul. Józefa Piłsudskiego;19;Kraczkowa (skrzyżowanie z drogą powiatową nr 1522R) - - Łańcut, ul. Józefa Piłsudskiego
+1012;start;;Domasław (skrzyżowanie z drogą powiatową nr 1971D);32;Domasław (skrzyżowanie z drogą powiatową nr 1971D) - - Węzeł Kobierzyce
+1012;end;;Węzeł Kobierzyce;32;Domasław (skrzyżowanie z drogą powiatową nr 1971D) - - Węzeł Kobierzyce

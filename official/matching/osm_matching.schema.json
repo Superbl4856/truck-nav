@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Сопоставление официальных участков e-TOLL с OSM",
+  "type": "object",
+  "required": ["schema_version", "official_source", "matches"],
+  "properties": {
+    "schema_version": {"type": "integer"},
+    "official_source": {"type": "string"},
+    "osm_extract": {"type": ["object", "null"], "description": "какой файл карты использован: имя, дата, sha256"},
+    "matches": {"type": "array", "items": {"$ref": "#/$defs/match"}}
+  },
+  "$defs": {
+    "point": {
+      "type": ["object", "null"],
+      "properties": {
+        "osm_objects": {"type": "array", "items": {"type": "object", "properties": {
+          "type": {"enum": ["node", "way", "relation"]}, "id": {"type": "integer"}, "name": {"type": "string"}, "tags": {"type": "object"}}}},
+        "lat": {"type": "number"}, "lon": {"type": "number"},
+        "distance_to_official_point_m": {"type": "number", "description": "расстояние от найденного объекта до точки на дороге"},
+        "method": {"type": "string", "description": "точное название / название без города / пересечение / ..."},
+        "confidence": {"enum": ["high", "medium", "low", "none"]}
+      }
+    },
+    "match": {
+      "type": "object",
+      "required": ["section_id", "edition_id", "status"],
+      "properties": {
+        "section_id": {"type": "string"},
+        "edition_id": {"type": "string"},
+        "status": {"enum": ["UNMATCHED", "MATCHED", "PARTIAL", "AMBIGUOUS", "REVIEW"]},
+        "failure_reason": {"type": ["string", "null"]},
+        "start": {"$ref": "#/$defs/point"},
+        "end": {"$ref": "#/$defs/point"},
+        "geometry": {"type": ["object", "null"], "properties": {
+          "way_ids": {"type": "array", "items": {"type": "integer"}},
+          "relation_ids": {"type": "array", "items": {"type": "integer"}},
+          "found_length_m": {"type": "number"},
+          "coordinates": {"type": "array"}}},
+        "method": {"type": ["string", "null"]},
+        "confidence": {"enum": ["high", "medium", "low", "none", null]},
+        "last_checked": {"type": ["string", "null"], "description": "дата последней проверки, ISO"}
+      }
+    }
+  }
+}
