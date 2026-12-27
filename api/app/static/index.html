@@ -45,7 +45,6 @@ ol{margin:6px 0 0;padding-left:20px;font-size:13px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .legend i{display:inline-block;width:22px;height:5px;border-radius:3px;vertical-align:middle;margin-right:5px}
 tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
-.sign{background:#fff;color:#111;border:4px solid #e02424;border-radius:50%;min-width:34px;height:34px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:700 11px/1 system-ui,sans-serif;padding:0 3px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4)}.sign.dest{border-color:#f59e0b}
 .ep{display:flex;gap:8px;align-items:stretch}
 .eps{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .epr{display:flex;align-items:center;gap:6px}
@@ -177,13 +176,76 @@ const bases = {"Схема": baseOSM, "Спутник": baseSat, "Гибрид":
 let baseName = "Схема";
 try { const b = localStorage.getItem("trucknav_layer"); if (bases[b]) baseName = b; } catch (e) {}
 bases[baseName].addTo(map);
+// ---- все значки на карте (мои отметки, запреты слоя, запреты на маршруте, весы) рисуются здесь ----
+// Правила: одинаковые дорожные кружки; не налезают друг на друга (близкие встают в ряд, лишние прячутся до приближения);
+// пока карта отдалена, значков нет (цветные линии остаются).
+const SIGN_ZOOM = 13;
+const signs = (function () {
+  const layer = L.layerGroup().addTo(map), sets = {corr: [], route: [], restr: []};
+  const small = t => '<i style="font-style:normal;font-size:.62em;line-height:1">' + t + "</i>";
+  function html(type, value, size) {
+    const v = String(value == null ? "" : value).replace(".", ",");
+    const color = {itd: "#7a4cd6", scale: "#7a4cd6", allow: "#1f9d55", dest: "#f08a24"}[type] || "#e5484d";
+    let body = "✕";
+    if (type === "itd") body = "ITD";
+    else if (type === "scale") body = "весы";
+    else if (type === "allow") body = "✓";
+    else if (type === "dest") body = "дост";
+    else if (v && type === "height") body = small("▼") + "<span>" + v + "м</span>" + small("▲");
+    else if (v && type === "width") body = "<span>" + small("▶") + v + small("◀") + "</span>";
+    else if (v && type === "length") body = "<span>" + v + "м</span>" + small("◀▶");
+    else if (v && type === "weight") body = "<span>" + v + "т</span>";
+    else if (v && type === "axle") body = "<span>" + v + "т</span>" + small("●—●");
+    return '<div style="width:' + size + "px;height:" + size + "px;box-sizing:border-box;border-radius:50%;background:#fff;color:#111;border:" +
+      Math.round(size / 9) + "px solid " + color + ";display:flex;flex-direction:column;align-items:center;justify-content:center;font:700 " +
+      Math.round(size * .27) + 'px/1.05 Arial,sans-serif;white-space:nowrap;box-shadow:0 1px 4px #0006">' + body + "</div>";
+  }
+  function draw() {
+    layer.clearLayers();
+    const z = map.getZoom();
+    if (z < SIGN_ZOOM) return;
+    const size = z >= 15 ? 44 : z >= 14 ? 38 : 32, step = size + 2, groups = [];
+    // порядок важности: мои отметки, потом маршрут, потом слой запретов
+    sets.corr.concat(sets.route, sets.restr).forEach(it => {
+      const pt = map.project(it.ll, z), key = it.type + "|" + (it.value == null ? "" : it.value);
+      const g = groups.find(g => Math.abs(g.pt.x - pt.x) < step && Math.abs(g.pt.y - pt.y) < step);
+      if (!g) groups.push({pt: pt, ll: it.ll, items: [it], keys: [key]});
+      else if (g.items.length < 4 && g.keys.indexOf(key) < 0) { g.items.push(it); g.keys.push(key); }
+    });
+    const taken = [];
+    groups.forEach(g => {
+      const w = g.items.length * step;
+      const box = [g.pt.x - w / 2, g.pt.y - step / 2, g.pt.x + w / 2, g.pt.y + step / 2];
+      if (taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) return;
+      taken.push(box);
+      g.items.forEach((it, i) => {
+        const m = L.marker(g.ll, {zIndexOffset: -200, icon: L.divIcon({className: "", html: html(it.type, it.value, size),
+          iconSize: [size, size], iconAnchor: [w / 2 - i * step - 1, size / 2]})}).addTo(layer);
+        if (it.tip) m.bindTooltip(it.tip);
+        // окно живёт отдельно от значка, чтобы не закрывалось при перерисовке
+        if (it.popup) m.on("click", () => L.popup({offset: [0, -size / 2]}).setLatLng(g.ll).setContent(it.popup()).openOn(map));
+      });
+    });
+  }
+  map.on("zoomend", draw);
+  return {
+    set(name, list) { sets[name] = list; draw(); },
+    // надпись с сервера ("В3.5", "12т", "X") или со знака маршрута ("↕3.5 м", "8 т/ось", "dest") -> вид и число
+    parse(label) {
+      const t = String(label || ""), num = (t.match(/[0-9]+([.,][0-9]+)?/) || [null])[0];
+      const type = t === "ITD" ? "itd" : t === "весы" ? "scale" : t === "дост" || t === "dest" ? "dest" : !num ? "no" :
+        /^[В↕]/.test(t) ? "height" : /^[Ш↔]/.test(t) ? "width" : /^О|т\/ось$/.test(t) ? "axle" : /т$/.test(t) ? "weight" : "length";
+      return {type: type, value: num};
+    }
+  };
+})();
 const restrLayer = L.layerGroup();
 const layersCtl = L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: true}).addTo(map);
 document.querySelector(".leaflet-control-layers-toggle").addEventListener("click", () => layersCtl.expand());
 async function loadRestr() {
   if (!map.hasLayer(restrLayer)) return;
   restrLayer.clearLayers();
-  if (map.getZoom() < 11) return;
+  if (map.getZoom() < 11) { signs.set("restr", []); return; }
   const b = map.getBounds();
   const q = ["weight_t", "height_m", "width_m", "length_m", "axle_load_t"].map(k => k + "=" + encodeURIComponent($(k).value)).join("&")
     + "&bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
@@ -191,78 +253,46 @@ async function loadRestr() {
   L.geoJSON({type: "FeatureCollection", features: g.features.filter(f => f.geometry.type === "LineString")}, {
     style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9})
   }).addTo(restrLayer);
-  // значки: одинаковые места собираем в один ряд, а соседние значки на экране не показываем вместе
-  const at = {};
-  g.features.filter(f => f.geometry.type === "Point").forEach(f => {
-    const k = f.geometry.coordinates.map(x => x.toFixed(5)).join(",");
-    (at[k] = at[k] || []).push(f);
-  });
-  const z = map.getZoom(), K = z >= 15 ? 1 : z >= 14 ? 1.8 : z >= 13 ? 3 : z >= 12 ? 6 : 0;
-  if (!K) return;
-  const taken = new Set();
-  const groups = Object.values(at).map(list => {
-    const seen = new Set(), pills = [];
-    list.forEach(f => { const id = f.properties.kind + f.properties.label; if (!seen.has(id)) { seen.add(id); pills.push(f.properties); } });
-    return {ll: [list[0].geometry.coordinates[1], list[0].geometry.coordinates[0]], pills};
-  });
-  groups.sort((x, y) => y.pills.length - x.pills.length);
-  groups.forEach(gr => {
-    const pt = map.latLngToContainerPoint(gr.ll);
-    const wpx = gr.pills.reduce((a, p) => a + 34 + 5 * String(p.label).length, 0);
-    const cw = 22 * K, ch = 24 * K;  // чем дальше отдалили карту, тем реже значки
-    const cx = Math.floor((pt.x - wpx / 2) / cw), cy = Math.floor(pt.y / ch);
-    const cells = []; for (let i = 0; i <= Math.ceil(wpx / cw); i++) cells.push((cx + i) + "," + cy);
-    if (cells.some(c => taken.has(c))) return;
-    cells.forEach(c => taken.add(c));
-    const html = '<div style="display:flex;gap:2px;width:max-content;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
-      '<div style="--c:' + (p.kind === "forbidden" ? "#e5484d" : p.kind === "weigh" ? "#7a4cd6" : "#f08a24") +
-      ';min-width:30px;height:30px;box-sizing:border-box;background:#fff;color:var(--c);border:4px solid var(--c);border-radius:15px;font:700 12px Arial,sans-serif;padding:0 3px;line-height:22px;text-align:center;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
-    L.marker(gr.ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html}), interactive: false}).addTo(restrLayer);
-  });
+  signs.set("restr", g.features.filter(f => f.geometry.type === "Point").map(f => Object.assign(
+    {ll: L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), tip: f.properties.name || null}, signs.parse(f.properties.label))));
 }
 map.on("overlayadd", loadRestr); map.on("moveend", loadRestr);
+map.on("overlayremove", e => { if (e.layer === restrLayer) signs.set("restr", []); });
 map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.name); } catch (err) {} });
 
 // ---- отметки знаков с телефона ----
 const corrLayer = L.layerGroup().addTo(map);
 const SIGN_RU = {height: "высота", weight: "масса", width: "ширина", length: "длина", axle: "нагрузка на ось", other: "знак"};
 const SIGN_UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т", other: ""};
-// значок моей отметки: запрещающий знак с числом, как на дороге (высота — стрелки сверху и снизу, ширина — по бокам)
-function myBadge(c) {
-  const v = c.value != null ? String(c.value).replace(".", ",") : "";
-  const small = t => '<i style="font-style:normal;font-size:8px;line-height:8px">' + t + "</i>";
-  let body = "", color = "#e5484d";
-  if (c.kind === "watch") { body = "ITD"; color = "#7a4cd6"; }
-  else if (c.kind !== "deny") { body = "✓"; color = "#1f9d55"; }
-  else if (v && c.sign === "height") body = small("▼") + "<span>" + v + "м</span>" + small("▲");
-  else if (v && c.sign === "width") body = "<span>" + small("▶") + v + small("◀") + "</span>";
-  else if (v && c.sign === "length") body = "<span>" + v + "м</span>" + small("◀▶");
-  else if (v && c.sign === "weight") body = "<span>" + v + "т</span>";
-  else if (v && c.sign === "axle") body = "<span>" + v + "т</span>" + small("●—●");
-  else body = "✕";
-  return '<div style="width:46px;height:46px;box-sizing:border-box;transform:translate(-50%,-50%);border-radius:50%;background:#fff;color:#111;border:5px solid ' +
-    color + ';display:flex;flex-direction:column;align-items:center;justify-content:center;font:700 12px/13px Arial,sans-serif;white-space:nowrap;box-shadow:0 1px 4px #0006">' + body + "</div>";
-}
+let corrSeen = null;
 async function loadCorrections() {
-  corrLayer.clearLayers();
   let items = [];
   try { items = await (await fetch("/corrections")).json(); } catch (e) { return; }
+  const seen = JSON.stringify(items);
+  if (seen === corrSeen) return;   // ничего не изменилось: не перерисовываем
+  corrSeen = seen;
+  corrLayer.clearLayers();
+  const marks = [];
   items.forEach(c => {
     const deny = c.kind === "deny", watch = c.kind === "watch";
     const txt = watch ? "Контроль ITD" : deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
-    const pin = ll => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html: myBadge(c)})});
-    const m = pin([c.lat, c.lon]);
-    const box = document.createElement("div");
-    box.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
-    const b = document.createElement("button"); b.textContent = "Удалить отметку";
-    b.onclick = async () => { await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); loadCorrections(); };
-    box.appendChild(b);
-    m.bindPopup(box); m.addTo(corrLayer);
+    const box = () => {
+      const d = document.createElement("div");
+      d.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
+      const b = document.createElement("button"); b.textContent = "Удалить отметку";
+      b.onclick = async () => { await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); map.closePopup(); loadCorrections(); };
+      d.appendChild(b);
+      return d;
+    };
+    const type = watch ? "itd" : !deny ? "allow" : c.value != null && c.sign !== "other" ? c.sign : "no";
+    const mark = (lat, lon) => marks.push({ll: L.latLng(lat, lon), type: type, value: c.value, popup: box});
+    mark(c.lat, c.lon);
     if (c.lat2 != null) {
-      L.polyline(c.path || [[c.lat, c.lon], [c.lat2, c.lon2]], {color: "#e5484d", weight: 6, opacity: .9}).bindPopup(box.cloneNode(true)).addTo(corrLayer);
-      pin([c.lat2, c.lon2]).bindPopup(txt).addTo(corrLayer);
+      L.polyline(c.path || [[c.lat, c.lon], [c.lat2, c.lon2]], {color: "#e5484d", weight: 6, opacity: .9}).on("click", e => { L.DomEvent.stopPropagation(e); L.popup().setLatLng(e.latlng).setContent(box()).openOn(map); }).addTo(corrLayer);
+      mark(c.lat2, c.lon2);
     }
   });
+  signs.set("corr", marks);
 }
 loadCorrections();
 setInterval(loadCorrections, 10000);
@@ -486,6 +516,7 @@ $("swap").onclick = () => {
 };
 
 function clearRoute() {
+  signs.set("route", []);
   if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
   $("result").innerHTML = ""; lastBody = null;
 }
@@ -579,6 +610,7 @@ $("build").onclick = async () => {
   if (markers.length < 2) { setMsg("Поставьте на карте минимум две точки: старт и финиш.", "err"); return; }
   saveFields(); setMsg("Строю маршрут…"); $("build").disabled = true;
   if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  signs.set("route", []);
   $("result").innerHTML = "";
   try {
     lastBody = requestBody();
@@ -603,15 +635,16 @@ $("build").onclick = async () => {
       L.polyline(decode6(q.shape), {color: "#ff7a00", weight: 8, opacity: .95}).bindTooltip(info, {sticky: true}).addTo(routeLayer);
     });
     restrLayers = [];
+    const routeMarks = [];
     (d.restricted || []).forEach(sec => {
       if (!sec.shape) { restrLayers.push(null); return; }
       const bad = sec.kind === "forbidden", col = bad ? "#e02424" : "#f59e0b";
       const info = `${bad ? "ЗАПРЕТ" : "Только местная доставка"}: ${sec.roads.join(", ") || "дорога"} — ${sec.reasons.join("; ")} (${sec.km.toFixed(1)} км)`;
       const line = L.polyline(decode6(sec.shape), {color: col, weight: 9, opacity: .95}).bindTooltip(info, {sticky: true});
       line.addTo(routeLayer); restrLayers.push(line);
-      const pts = decode6(sec.shape), txt = sec.sign === "dest" ? "→" : (sec.sign || "✕");
-      L.marker(pts[0], {icon: L.divIcon({className: "", html: `<div class="sign${bad ? "" : " dest"}">${esc(txt)}</div>`, iconSize: [34, 34], iconAnchor: [17, 17]}), zIndexOffset: 500}).bindTooltip(info).addTo(routeLayer);
+      routeMarks.push(Object.assign({ll: L.latLng(decode6(sec.shape)[0]), tip: info}, signs.parse(sec.sign === "dest" ? "dest" : sec.sign)));
     });
+    signs.set("route", routeMarks);
     map.fitBounds(L.featureGroup(d.legs.map((l, i) => L.polyline(decode6(l.shape)))).getBounds(), {padding: [30, 30]});
     setMsg(""); render(d);
   } catch (e) {
