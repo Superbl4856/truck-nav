@@ -56,8 +56,8 @@ tr.sec{cursor:pointer}tr.sec:hover td{background:var(--bg)}
 #viaRows:empty{display:none}
 .vr{display:flex;align-items:center;gap:6px;padding:4px 6px;border:1px dashed #b9c2cc;border-radius:8px;background:#ffffff80;cursor:pointer}
 .vr.over{border-style:solid;border-color:var(--accent);background:#fff}
-.vr.drag{opacity:.4}
-.vr .h{flex:none;cursor:grab;color:#7d8a96;font-size:18px;line-height:1;padding:0 2px;user-select:none}
+.vr.drag{opacity:.4}.epr.drag{opacity:.4}.epr.over input{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.eps .h{flex:none;cursor:grab;color:#7d8a96;font-size:18px;line-height:1;padding:4px 2px;user-select:none;touch-action:none}
 .vr .t{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vr .x{flex:none;border:0;background:transparent;color:#7d8a96;font-size:16px;cursor:pointer;padding:2px 6px}
 .vr .dot{background:#6b7785}
@@ -82,16 +82,16 @@ button.ib svg{width:18px;height:18px;display:block}
 <div class="app">
 <aside>
   <h1>Truck Nav</h1>
-  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Промежуточные точки появляются отдельными строками: их можно перетаскивать за ⋮⋮, чтобы поменять порядок, и удалять крестиком. Маркеры на карте тоже можно двигать.</p>
+  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Любую точку, включая старт и финиш, можно перетащить за ⋮⋮ на другое место: маршрут пересчитается сразу. Промежуточные точки можно удалять крестиком. Маркеры на карте тоже можно двигать.</p>
 
   <div class="card">
     <h2>Маршрут</h2>
     <div class="ep">
       <div class="eps">
-        <div class="epr"><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off">
+        <div class="epr" id="rowFrom" data-k="0"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off">
           <button id="loc" class="sec ib" type="button" title="Моё местоположение" aria-label="Моё местоположение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div>
         <div id="viaRows"></div>
-        <div class="epr"><span id="dotTo" class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
+        <div class="epr" id="rowTo" data-k="1"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span id="dotTo" class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
       </div>
       <button id="swap" class="sec ib" type="button" title="Поменять местами" aria-label="Поменять местами">⇅</button>
     </div>
@@ -214,7 +214,7 @@ async function loadRestr() {
     const cells = []; for (let i = 0; i <= Math.ceil(wpx / cw); i++) cells.push((cx + i) + "," + cy);
     if (cells.some(c => taken.has(c))) return;
     cells.forEach(c => taken.add(c));
-    const html = '<div style="display:flex;gap:2px;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
+    const html = '<div style="display:flex;gap:2px;width:max-content;transform:translate(-50%,-50%)">' + gr.pills.map(p =>
       '<div style="--c:' + (p.kind === "forbidden" ? "#e5484d" : p.kind === "weigh" ? "#7a4cd6" : "#f08a24") +
       ';min-width:30px;height:30px;box-sizing:border-box;background:#fff;color:var(--c);border:4px solid var(--c);border-radius:15px;font:700 12px Arial,sans-serif;padding:0 3px;line-height:22px;text-align:center;white-space:nowrap;box-shadow:0 1px 4px #0006">' + p.label + "</div>").join("") + "</div>";
     L.marker(gr.ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html}), interactive: false}).addTo(restrLayer);
@@ -227,6 +227,22 @@ map.on("baselayerchange", e => { try { localStorage.setItem("trucknav_layer", e.
 const corrLayer = L.layerGroup().addTo(map);
 const SIGN_RU = {height: "высота", weight: "масса", width: "ширина", length: "длина", axle: "нагрузка на ось", other: "знак"};
 const SIGN_UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т", other: ""};
+// значок моей отметки: запрещающий знак с числом, как на дороге (высота — стрелки сверху и снизу, ширина — по бокам)
+function myBadge(c) {
+  const v = c.value != null ? String(c.value).replace(".", ",") : "";
+  const small = t => '<i style="font-style:normal;font-size:8px;line-height:8px">' + t + "</i>";
+  let body = "", color = "#e5484d";
+  if (c.kind === "watch") { body = "ITD"; color = "#7a4cd6"; }
+  else if (c.kind !== "deny") { body = "✓"; color = "#1f9d55"; }
+  else if (v && c.sign === "height") body = small("▼") + "<span>" + v + "м</span>" + small("▲");
+  else if (v && c.sign === "width") body = "<span>" + small("▶") + v + small("◀") + "</span>";
+  else if (v && c.sign === "length") body = "<span>" + v + "м</span>" + small("◀▶");
+  else if (v && c.sign === "weight") body = "<span>" + v + "т</span>";
+  else if (v && c.sign === "axle") body = "<span>" + v + "т</span>" + small("●—●");
+  else body = "✕";
+  return '<div style="width:46px;height:46px;box-sizing:border-box;transform:translate(-50%,-50%);border-radius:50%;background:#fff;color:#111;border:5px solid ' +
+    color + ';display:flex;flex-direction:column;align-items:center;justify-content:center;font:700 12px/13px Arial,sans-serif;white-space:nowrap;box-shadow:0 1px 4px #0006">' + body + "</div>";
+}
 async function loadCorrections() {
   corrLayer.clearLayers();
   let items = [];
@@ -234,10 +250,7 @@ async function loadCorrections() {
   items.forEach(c => {
     const deny = c.kind === "deny", watch = c.kind === "watch";
     const txt = watch ? "Контроль ITD" : deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
-    const PFX = {height: "В", width: "Ш", length: "Д", axle: "О"};
-    const short = watch ? "ITD" : deny ? (c.value != null ? (PFX[c.sign] || "") + c.value + (SIGN_UNIT[c.sign] === "т" ? "т" : "") : "X") : "✓";
-    const pin = ll => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html: '<div style="--c:' + (watch ? "#7a4cd6" : deny ? "#e5484d" : "#1f9d55") +
-      ';transform:translate(-50%,-50%);min-width:30px;height:30px;box-sizing:border-box;background:#fff;color:var(--c);border:4px solid var(--c);border-radius:15px;font:700 12px Arial,sans-serif;padding:0 3px;line-height:22px;text-align:center;white-space:nowrap;box-shadow:0 1px 4px #0006">' + short + "</div>"})});
+    const pin = ll => L.marker(ll, {icon: L.divIcon({className: "", iconSize: [0, 0], html: myBadge(c)})});
     const m = pin([c.lat, c.lon]);
     const box = document.createElement("div");
     box.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
@@ -266,7 +279,7 @@ let tmpB = null;  // финиш, выбранный по адресу раньш
 function addPoint(latlng, label) {
   const m = L.marker(latlng, {draggable: true}).addTo(map);
   m._label = label || null;
-  m.on("dragend", () => { m._label = null; clearRoute(); syncLabels(); });
+  m.on("dragend", () => { const had = lastBody !== null; m._label = null; clearRoute(); syncLabels(); if (had) rebuild(); });
   m.on("contextmenu", () => {  // правый клик (долгое нажатие) по точке: удалить именно её
     const k = markers.indexOf(m); if (k < 0) return;
     map.removeLayer(m); markers.splice(k, 1); refreshIcons(); clearRoute(); syncLabels();
@@ -334,24 +347,55 @@ function setField(id, m) {
 function renderVia() {
   const box = $("viaRows"), n = markers.length;
   $("dotTo").textContent = String.fromCharCode(65 + (n > 1 ? n - 1 : 1) % 26);
-  box.innerHTML = markers.slice(1, -1).map((m, k) => `<div class="vr" draggable="true" data-k="${k + 1}">
+  $("rowTo").dataset.k = n > 1 ? n - 1 : 1;
+  box.innerHTML = markers.slice(1, -1).map((m, k) => `<div class="vr" data-k="${k + 1}">
       <span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot">${String.fromCharCode(65 + (k + 1) % 26)}</span>
       <span class="t">${esc(m._label || coordText(m.getLatLng()))}</span>
       <button class="x" type="button" data-del="${k + 1}" title="Удалить точку" aria-label="Удалить точку">✕</button></div>`).join("");
 }
+// пересчитать маршрут сейчас; если расчёт уже идёт, то сразу после него (чтобы на экране не остался старый порядок)
+let rebuildTimer = null;
+function rebuild() {
+  clearTimeout(rebuildTimer);
+  if (markers.length < 2) return;
+  if ($("build").disabled) rebuildTimer = setTimeout(rebuild, 300);
+  else $("build").click();
+}
+function movePoint(from, to) {
+  if (from === to || !markers[from] || !markers[to]) return;
+  const [m] = markers.splice(from, 1); markers.splice(to, 0, m);
+  refreshIcons(); clearRoute(); syncLabels(); rebuild();
+}
 (function () {
-  const box = $("viaRows"); let from = null;
-  box.addEventListener("dragstart", e => { const r = e.target.closest(".vr"); if (!r) return; from = +r.dataset.k; r.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(from)); });
-  box.addEventListener("dragend", () => { from = null; renderVia(); });
-  box.addEventListener("dragover", e => { const r = e.target.closest(".vr"); if (!r || from == null) return; e.preventDefault(); box.querySelectorAll(".over").forEach(x => x.classList.remove("over")); r.classList.add("over"); });
-  box.addEventListener("drop", e => {
-    const r = e.target.closest(".vr"); if (!r || from == null) return; e.preventDefault();
-    const to = +r.dataset.k, [m] = markers.splice(from, 1); markers.splice(to, 0, m); from = null;
-    refreshIcons(); clearRoute(); syncLabels();
+  const list = document.querySelector(".eps"); let from = null, target = null;
+  const rowAt = e => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest(".eps [data-k]"); };
+  const unmark = () => list.querySelectorAll(".over,.drag").forEach(x => x.classList.remove("over", "drag"));
+  list.addEventListener("pointerdown", e => {
+    const h = e.target.closest(".h"); if (!h || markers.length < 2) return;
+    const row = h.closest("[data-k]"); if (!markers[+row.dataset.k]) return;
+    e.preventDefault(); if (document.activeElement) document.activeElement.blur();
+    from = +row.dataset.k; target = null; row.classList.add("drag");
+    list.setPointerCapture(e.pointerId);
   });
-  box.addEventListener("click", e => {
+  list.addEventListener("pointermove", e => {
+    if (from == null) return;
+    const row = rowAt(e); list.querySelectorAll(".over").forEach(x => x.classList.remove("over"));
+    target = row && markers[+row.dataset.k] ? +row.dataset.k : null;
+    if (target != null && target !== from) row.classList.add("over");
+  });
+  list.addEventListener("pointerup", () => {
+    if (from == null) return;
+    const a = from, b = target; from = target = null; unmark();
+    if (b != null) movePoint(a, b);
+  });
+  list.addEventListener("pointercancel", () => { from = target = null; unmark(); });
+  $("viaRows").addEventListener("click", e => {
+    if (e.target.closest(".h")) return;
     const d = e.target.closest("button[data-del]");
-    if (d) { const k = +d.dataset.del, [m] = markers.splice(k, 1); map.removeLayer(m); refreshIcons(); clearRoute(); syncLabels(); return; }
+    if (d) {
+      const had = lastBody !== null, k = +d.dataset.del, [m] = markers.splice(k, 1);
+      map.removeLayer(m); refreshIcons(); clearRoute(); syncLabels(); if (had) rebuild(); return;
+    }
     const r = e.target.closest(".vr"); if (r && markers[+r.dataset.k]) map.panTo(markers[+r.dataset.k].getLatLng());
   });
 })();
@@ -438,7 +482,7 @@ $("swap").onclick = () => {
     const t = tmpB; tmpB = null; map.removeLayer(t); addPoint(t.getLatLng(), t._label); return;
   } else return;
   refreshIcons(); clearRoute(); syncLabels();
-  if (had) $("build").click();
+  if (had) rebuild();
 };
 
 function clearRoute() {
