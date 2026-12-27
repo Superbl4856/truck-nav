@@ -22,7 +22,7 @@ from .gpx import build_gpx, decode_polyline6, encode_polyline6
 from .corrections import near_any
 from .restrict import (check_way, load_geometry, load_restrictions, restricted_sections,
                        restrictions_geojson, load_weigh)
-from . import saved
+from . import saved, places
 from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .etoll_net import TollNet
 from .toll import compute_toll, load_private_ways, load_tariffs
@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
     app.state.weigh = load_weigh(s["weigh_path"])
     app.state.startup_warnings += r_warn
     app.state.corrections_path = s["corrections_path"]
+    app.state.places_path = str(Path(s["corrections_path"]).parent / "places.json")
     yield
     await http.aclose()
 
@@ -413,6 +414,26 @@ async def routes_app(route_id: str, request: Request):
         raise HTTPException(404, "Маршрут не найден")
     req = RouteRequest.model_validate(item["request"])
     return await app_response(req, request, item["name"], f"{item['name']}.truckroute.json")
+
+
+@app.get("/places")
+async def places_list(request: Request):
+    return places.list_places(request.app.state.places_path)
+
+
+@app.post("/places")
+async def places_save(body: dict, request: Request):
+    try:
+        return places.upsert(request.app.state.places_path, body)
+    except (KeyError, TypeError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/places/{place_id}")
+async def places_delete(place_id: str, request: Request):
+    if not places.remove(request.app.state.places_path, place_id):
+        raise HTTPException(404, "Место не найдено")
+    return {"ok": True}
 
 
 @app.get("/corrections")

@@ -40,6 +40,8 @@ ol{margin:6px 0 0;padding-left:20px;font-size:13px}
 .sv{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .sv span{flex:1;min-width:0;overflow-wrap:anywhere}
 .sv button{padding:5px 8px;font-size:13px}
+.sv.pl{flex-wrap:wrap}.sv.pl span{flex-basis:100%}
+button.star{flex:none;width:auto;padding:4px 8px;background:transparent;color:var(--fg);border:1px solid var(--line)}
 .pt{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;font-weight:700;font-size:12px;border:2px solid #fff}
 .pt.a{background:#2b7a3d}.pt.b{background:#a12b2b}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
@@ -87,15 +89,30 @@ button.ib svg{width:18px;height:18px;display:block}
     <h2>Маршрут</h2>
     <div class="ep">
       <div class="eps">
-        <div class="epr" id="rowFrom" data-k="0"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off">
+        <div class="epr" id="rowFrom" data-k="0"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot a">A</span><input id="from" type="text" placeholder="Откуда: адрес или город" autocomplete="off"><button class="star" id="saveFrom" type="button" title="Сохранить в «Мои места»" aria-label="Сохранить старт в «Мои места»">☆</button>
           <button id="loc" class="sec ib" type="button" title="Моё местоположение" aria-label="Моё местоположение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div>
         <div id="viaRows"></div>
-        <div class="epr" id="rowTo" data-k="1"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span id="dotTo" class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"></div>
+        <div class="epr" id="rowTo" data-k="1"><span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span id="dotTo" class="dot">B</span><input id="to" type="text" placeholder="Куда: адрес или город" autocomplete="off"><button class="star" id="saveTo" type="button" title="Сохранить в «Мои места»" aria-label="Сохранить финиш в «Мои места»">☆</button></div>
       </div>
       <button id="swap" class="sec ib" type="button" title="Поменять местами" aria-label="Поменять местами">⇅</button>
     </div>
     <div id="sugg"></div>
     <div id="viaInfo" class="hint"></div>
+  </div>
+
+  <div class="card" id="placesCard">
+    <h2>Мои места</h2>
+    <input id="placeSearch" type="text" placeholder="Поиск по названию">
+    <div id="placesList" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button></div>
+    <div class="hint">Также можно сохранить любую точку маршрута через её маркер на карте.</div>
+  </div>
+
+  <div class="card">
+    <h2>Мои отметки</h2>
+    <div class="row"><button id="markMode" class="sec" type="button">Поставить отметку</button><button id="reloadMarks" class="sec" type="button">Обновить</button></div>
+    <div id="markList" style="margin-top:8px"></div>
+    <div id="markMsg" class="hint"></div>
   </div>
 
   <div class="card">
@@ -138,6 +155,15 @@ button.ib svg{width:18px;height:18px;display:block}
   <div id="result"></div>
 </aside>
 <div id="map"></div>
+<div id="markDialog" hidden style="position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006">
+ <h2 id="markTitle">Новая отметка</h2>
+ <label>Тип<select id="markKind"><option value="deny">Нельзя проехать</option><option value="allow">Можно проехать</option><option value="watch">Контроль ITD</option></select></label>
+ <div id="markSignBox"><label>Знак<select id="markSign"><option value="height">Высота</option><option value="weight">Масса</option><option value="width">Ширина</option><option value="length">Длина</option><option value="axle">Нагрузка на ось</option><option value="other">Другое</option></select></label>
+ <label id="markValueBox">Число<input id="markValue" type="number" min="0.01" max="100" step="0.01"></label>
+ <div class="row"><button id="markEnd" class="sec" type="button">Указать конец участка</button><button id="markClearEnd" class="sec" type="button">Убрать конец</button></div><div id="markEndInfo" class="hint"></div></div>
+ <label>Заметка<input id="markNote" maxlength="100"></label>
+ <div class="row" style="margin-top:12px"><button id="markSave">Сохранить</button><button id="markCancel" class="sec">Отмена</button><button id="markDelete" class="sec">Удалить</button></div>
+</div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
@@ -268,9 +294,12 @@ let corrSeen = null;
 async function loadCorrections() {
   let items = [];
   try { items = await (await fetch("/corrections")).json(); } catch (e) { return; }
+  if (!Array.isArray(items)) return;
   const seen = JSON.stringify(items);
   if (seen === corrSeen) return;   // ничего не изменилось: не перерисовываем
   corrSeen = seen;
+  correctionsCache = items;
+  renderMarks();
   corrLayer.clearLayers();
   const marks = [];
   items.forEach(c => {
@@ -279,8 +308,11 @@ async function loadCorrections() {
     const box = () => {
       const d = document.createElement("div");
       d.innerHTML = "<b>" + txt + "</b>" + (c.note ? "<br>" + c.note.replace(/</g, "&lt;") : "") + "<br>";
+      const ed = document.createElement("button"); ed.textContent = "Изменить";
+      ed.onclick = () => { map.closePopup(); openMarkEditor(c.lat, c.lon, c); };
+      d.appendChild(ed);
       const b = document.createElement("button"); b.textContent = "Удалить отметку";
-      b.onclick = async () => { await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); map.closePopup(); loadCorrections(); };
+      b.onclick = async () => { if (!confirm("Удалить эту отметку?")) return; await fetch("/corrections/" + encodeURIComponent(c.id), {method: "DELETE"}); map.closePopup(); refreshMarks(); };
       d.appendChild(b);
       return d;
     };
@@ -294,8 +326,8 @@ async function loadCorrections() {
   });
   signs.set("corr", marks);
 }
-loadCorrections();
-setInterval(loadCorrections, 10000);
+let correctionsCache = [];
+function refreshMarks() { corrSeen = null; return loadCorrections(); }
 
 let markers = [], routeLayer = null, lastBody = null, tollLayers = [], restrLayers = [];
 
@@ -309,6 +341,7 @@ let tmpB = null;  // финиш, выбранный по адресу раньш
 function addPoint(latlng, label) {
   const m = L.marker(latlng, {draggable: true}).addTo(map);
   m._label = label || null;
+  m.bindPopup(() => { const box=document.createElement("div"); const b=document.createElement("button"); b.textContent="Сохранить в «Мои места»"; b.onclick=()=>{const q=m.getLatLng();savePlaceAt(q.lat,q.lng,m._label||"Моё место");map.closePopup();};box.appendChild(b);return box; });
   m.on("dragend", () => { const had = lastBody !== null; m._label = null; clearRoute(); syncLabels(); if (had) rebuild(); });
   m.on("contextmenu", () => {  // правый клик (долгое нажатие) по точке: удалить именно её
     const k = markers.indexOf(m); if (k < 0) return;
@@ -331,7 +364,14 @@ function makeTmpB(ll, label) {
   tmpB._label = label || null;
   tmpB.on("dragend", () => { tmpB._label = null; syncLabels(); });
 }
-map.on("click", e => addPoint(e.latlng));
+let markMode = false, markDraft = null, markPickEnd = false, placePickMode = false;
+map.on("click", e => {
+  if (markMode) { openMarkEditor(e.latlng.lat, e.latlng.lng); return; }
+  if (placePickMode) { placePickMode=false; $("placePick").classList.add("sec"); savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"); return; }
+  if (markPickEnd && markDraft) { markDraft.lat2=e.latlng.lat; markDraft.lon2=e.latlng.lng; markDraft._endChanged=true; markPickEnd=false; $("markDialog").hidden=false; renderMarkEditor(); return; }
+  if (markDraft) return;   // окно отметки открыто: щелчок по карте не добавляет точку маршрута
+  addPoint(e.latlng);
+});
 $("undo").onclick = () => {
   const m = markers.pop();
   if (m) map.removeLayer(m); else if (tmpB) { map.removeLayer(tmpB); tmpB = null; }
@@ -381,6 +421,7 @@ function renderVia() {
   box.innerHTML = markers.slice(1, -1).map((m, k) => `<div class="vr" data-k="${k + 1}">
       <span class="h" title="Перетащите, чтобы изменить порядок">⋮⋮</span><span class="dot">${String.fromCharCode(65 + (k + 1) % 26)}</span>
       <span class="t">${esc(m._label || coordText(m.getLatLng()))}</span>
+      <button class="x" type="button" data-save="${k + 1}" title="Сохранить в «Мои места»" aria-label="Сохранить в «Мои места»">☆</button>
       <button class="x" type="button" data-del="${k + 1}" title="Удалить точку" aria-label="Удалить точку">✕</button></div>`).join("");
 }
 // пересчитать маршрут сейчас; если расчёт уже идёт, то сразу после него (чтобы на экране не остался старый порядок)
@@ -421,6 +462,8 @@ function movePoint(from, to) {
   list.addEventListener("pointercancel", () => { from = target = null; unmark(); });
   $("viaRows").addEventListener("click", e => {
     if (e.target.closest(".h")) return;
+    const sv = e.target.closest("button[data-save]");
+    if (sv) { savePoint(markers[+sv.dataset.save]); return; }
     const d = e.target.closest("button[data-del]");
     if (d) {
       const had = lastBody !== null, k = +d.dataset.del, [m] = markers.splice(k, 1);
@@ -435,6 +478,10 @@ function syncLabels(noReverse) {
   if (!noReverse) [a, b].concat(markers.slice(1, -1)).forEach(m => { if (m && m._label == null) reverseLabel(m); });
   $("viaInfo").textContent = "";
   renderVia();
+}
+function savePoint(m) {
+  if (!m) { setMsg("Сначала поставьте эту точку.", "err"); return; }
+  const q = m.getLatLng(); savePlaceAt(q.lat, q.lng, m._label || "Моё место");
 }
 function fitAll() {
   const pts = markers.map(m => m.getLatLng()); if (tmpB) pts.push(tmpB.getLatLng());
@@ -717,6 +764,78 @@ function saveBlob(blob, fname) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 loadSaved();
+
+// ---------- Мои места: постоянное хранилище на сервере ----------
+let placesCache = [];
+async function loadPlaces() {
+  try { const r=await fetch("/places"); if(!r.ok) throw new Error(r.status); placesCache=await r.json(); renderPlaces(); }
+  catch(e) { $("placesList").textContent="Список мест недоступен: "+e.message; }
+}
+function renderPlaces() {
+  const q=$("placeSearch").value.trim().toLocaleLowerCase("ru");
+  const a=placesCache.filter(x=>x.name.toLocaleLowerCase("ru").includes(q));
+  $("placesList").innerHTML=a.length?a.map(x=>`<div class="sv pl"><span><b>${esc(x.name)}</b><br><small>${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}</small></span><button data-place="${esc(x.id)}" data-action="from" class="sec">Старт</button><button data-place="${esc(x.id)}" data-action="to" class="sec">Финиш</button><button data-place="${esc(x.id)}" data-action="via" class="sec">+точка</button><button data-place="${esc(x.id)}" data-action="rename" class="sec">✎</button><button data-place="${esc(x.id)}" data-action="delete" class="sec">✕</button></div>`).join(""):'<div class="hint">Мест пока нет.</div>';
+}
+$("placeSearch").oninput=renderPlaces;
+$("saveFrom").onclick=()=>savePoint(markers[0]);
+$("saveTo").onclick=()=>savePoint(markers.length>1?markers[markers.length-1]:tmpB);
+$("placePick").onclick=()=>{placePickMode=true;$("placePick").classList.remove("sec");setMsg("Щёлкните по карте, чтобы сохранить место.");};
+$("placesList").onclick=async e=>{
+ const b=e.target.closest("button[data-place]"); if(!b)return;
+ const x=placesCache.find(p=>p.id===b.dataset.place);if(!x)return;
+ if(b.dataset.action==="rename"){const name=prompt("Новое название места:",x.name);if(name===null)return;await fetch("/places",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...x,name})});await loadPlaces();return;}
+ if(b.dataset.action==="delete"){if(!confirm("Удалить место «"+x.name+"»?"))return;const r=await fetch("/places/"+encodeURIComponent(x.id),{method:"DELETE"});if(!r.ok){alert("Не удалось удалить место.");return;}await loadPlaces();return;}
+ const ll=L.latLng(x.lat,x.lon);
+ if(b.dataset.action==="from"){setEndpoint("from",x.lat,x.lon,x.name);}
+ else if(b.dataset.action==="to"){setEndpoint("to",x.lat,x.lon,x.name);}
+ else {
+   addPoint(ll,x.name);
+   if(markers.length>2){const m=markers.pop();markers.splice(markers.length-1,0,m);refreshIcons();syncLabels();} // перед финишем
+   fitAll();rebuild();}
+};
+async function savePlaceAt(lat,lon,defaultName) {
+ const name=prompt("Название места:",defaultName||"Моё место");if(!name||!name.trim())return;
+ const r=await fetch("/places",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),lat,lon})});
+ if(!r.ok){alert(await errorText(r));return;}await loadPlaces();
+}
+map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"));
+document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!(markMode||markDraft||placePickMode))return;markMode=false;markDraft=null;markPickEnd=false;placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
+
+// ---------- Отметки водителя: существующий API и формат Android ----------
+function markText(c){if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
+function renderMarks(){
+ const active=correctionsCache.filter(c=>!c.deleted);
+ $("markList").innerHTML=active.length?active.map(c=>`<div class="sv"><span>${esc(markText(c))}${c.note?" · "+esc(c.note):""}<br><small>${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${c.lat2!=null?" — участок":""}</small></span><button class="sec" data-mark-edit="${esc(c.id)}">Открыть</button></div>`).join(""):'<div class="hint">Отметок пока нет.</div>';
+}
+$("markList").onclick=e=>{const b=e.target.closest("[data-mark-edit]");if(!b)return;const c=correctionsCache.find(x=>x.id===b.dataset.markEdit);if(c){map.setView([c.lat,c.lon],Math.max(map.getZoom(),14));openMarkEditor(c.lat,c.lon,c);}};
+function openMarkEditor(lat,lon,existing){
+ markDraft=existing?{...existing}:{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),lat,lon,kind:"deny",sign:"height",value:null,note:"",updated:Date.now(),deleted:false};
+ $("markTitle").textContent=existing?"Изменить отметку":"Новая отметка";$("markKind").value=markDraft.kind;$("markSign").value=markDraft.sign||"other";
+ $("markValue").value=markDraft.value??"";$("markNote").value=markDraft.note||"";$("markDelete").hidden=!existing;
+ renderMarkEditor();$("markDialog").hidden=false;markMode=false;$("markMode").classList.add("sec");
+}
+function renderMarkEditor(){
+ const d=markDraft;if(!d)return;const deny=$("markKind").value==="deny";
+ $("markSignBox").hidden=!deny;$("markValueBox").hidden=!deny||$("markSign").value==="other";
+ $("markEndInfo").textContent=d.lat2!=null?`Конец: ${d.lat2.toFixed(5)}, ${d.lon2.toFixed(5)}`:"Одна точка; конец участка не задан.";
+}
+$("markKind").onchange=renderMarkEditor;$("markSign").onchange=renderMarkEditor;
+$("markMode").onclick=()=>{markMode=!markMode;$("markMode").classList.toggle("sec",!markMode);$("markMsg").textContent=markMode?"Режим включён: щёлкните по карте, чтобы поставить отметку.":"Режим отметки выключен.";};
+$("markEnd").onclick=()=>{if(!markDraft)return;markDraft.kind="deny";markDraft.note=$("markNote").value;markPickEnd=true;$("markDialog").hidden=true;$("markMsg").textContent="Щёлкните по карте в конце запрещённого участка.";};
+$("markClearEnd").onclick=()=>{if(!markDraft)return;["lat2","lon2","path","mids"].forEach(k=>delete markDraft[k]);renderMarkEditor();};
+$("markCancel").onclick=()=>{$("markDialog").hidden=true;markDraft=null;markPickEnd=false;};
+$("markSave").onclick=async()=>{
+ if(!markDraft)return;const d=markDraft;d.kind=$("markKind").value;d.sign=$("markSign").value;d.note=$("markNote").value.trim().slice(0,100);
+ const v=parseFloat($("markValue").value.replace(",", "."));d.value=d.kind==="deny"&&d.sign!=="other"&&v>0&&v<=100?v:null;
+ if(d.kind==="deny"&&d.sign!=="other"&&d.value==null){alert("Введите число со знака (больше 0 и не больше 100).");return;}
+ if(d.kind!=="deny"){d.sign="other";d.value=null;["lat2","lon2","path","mids"].forEach(k=>delete d[k]);}
+ if(d._endChanged){delete d.path;delete d.mids;delete d._endChanged;}d.updated=Date.now();d.deleted=false;
+ const r=await fetch("/corrections/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:[d]})});
+ if(!r.ok){alert(await errorText(r));return;}$("markDialog").hidden=true;markDraft=null;markPickEnd=false;$("markMsg").textContent="Отметка сохранена.";await refreshMarks();if(lastBody)rebuild();
+};
+$("markDelete").onclick=async()=>{if(!markDraft||!confirm("Удалить эту отметку?"))return;const r=await fetch("/corrections/"+encodeURIComponent(markDraft.id),{method:"DELETE"});if(!r.ok){alert(await errorText(r));return;}$("markDialog").hidden=true;markDraft=null;markPickEnd=false;await refreshMarks();if(lastBody)rebuild();};
+$("reloadMarks").onclick=refreshMarks;
+loadPlaces();loadCorrections();setInterval(loadCorrections,10000);
 
 async function downloadAppFile() {
   if (!lastBody) return;
