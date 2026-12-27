@@ -1,0 +1,66 @@
+name: Build and check e-TOLL map
+
+on:
+  push:
+    branches: [map-audit]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and test
+        run: |
+          pip install -r api/requirements.txt pytest osmium jsonschema
+          python -m pytest -q tests
+      - name: Download Poland (Geofabrik)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          mkdir -p valhalla_data out
+          curl -fL --retry 3 -o valhalla_data/poland-latest.osm.pbf https://download.geofabrik.de/europe/poland-latest.osm.pbf
+          ls -l valhalla_data
+      - name: Match 1037 sections and build map
+        run: |
+          python official/matching/run_map.py valhalla_data/poland-latest.osm.pbf | tee out/matching.log
+          python scripts/ci/dump_osm.py valhalla_data/poland-latest.osm.pbf out/osm_cache.pkl.gz
+      - name: Toll data for the application
+        run: |
+          python scripts/extract_toll_ways.py valhalla_data/poland-latest.osm.pbf data/toll_ways.json --restrictions data/restricted_ways.json --geometry data/restricted_geo.json --weigh data/weigh.json | tee out/extract.log
+          python scripts/resolve_toll_sections.py valhalla_data/poland-latest.osm.pbf scripts/toll_sections.json data/toll_network.json | tee out/resolve.log
+      - name: Routing tiles, application, six control routes
+        run: |
+          docker compose up -d --build valhalla api
+          for i in $(seq 1 900); do
+            curl -sf http://localhost:8002/status >/dev/null && break
+            sleep 10
+          done
+          curl -sf http://localhost:8002/status || { docker compose logs --tail 100 valhalla; exit 1; }
+          docker compose restart api
+          python scripts/route_tests.py http://localhost:8002 http://localhost:8080 out | tee out/routes.log
+          curl -sf http://localhost:8080/etoll >/dev/null
+          curl -sf -o out/etoll_served.json http://localhost:8080/etoll/data.json
+      - name: Publish results to branch ci-results
+        if: always()
+        run: |
+          mkdir -p res
+          cp -r out/. res/ 2>/dev/null || true
+          cp official/matching/osm_matching.json res/ 2>/dev/null || true
+          cp -r official/matching/reports data/etoll_map res/ 2>/dev/null || true
+          cp data/toll_network.json data/toll_ways.json res/ 2>/dev/null || true
+          cd res
+          for f in osm_matching.json toll_ways.json toll_network.json etoll_served.json; do if [ -f $f ]; then gzip -f $f; fi; done
+          if [ -f osm_cache.pkl.gz ]; then split -b 45M osm_cache.pkl.gz osm_cache.part. && rm osm_cache.pkl.gz; fi
+          git init -q -b ci-results && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "results ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-results
