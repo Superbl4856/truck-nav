@@ -108,11 +108,39 @@ def test_private_operator_road_is_separate_and_free_of_etoll():
     assert any("частного оператора" in w for w in r["warnings"])
 
 
-def test_load_private_does_not_override_official(tmp_path):
+def test_only_private_roads_are_taken_from_the_old_file(tmp_path):
     import json
-    from app.toll import load_toll_ways
-    base = tmp_path / "b.json"; base.write_text(json.dumps({"ways": {"1": "AS", "2": "AS"}}))
+    from app.toll import load_private_ways
     ex = tmp_path / "x.json"
-    ex.write_text(json.dumps({"ways": {"2": "AS"}, "private": {"1": "GTC", "2": "GTC"}}))
-    ways, _ = load_toll_ways(str(base), None, str(ex))
-    assert ways[1] == "PRIVATE" and ways[2] == "AS"
+    ex.write_text(json.dumps({"ways": {"2": "AS"}, "private": {"1": "GTC"}}))
+    assert load_private_ways(str(ex)) == ({1: "PRIVATE"}, [])
+    assert load_private_ways(str(tmp_path / "no.json"))[1]
+
+
+def _net():
+    from app.etoll_net import TollNet
+    return TollNet({"lines": [{"c": "AS", "p": [[54.0, 18.0], [54.0, 18.1]], "id": "X", "road": "S7", "kind": "S",
+                               "name": "A -- B", "m": 6500, "sure": True}]})
+
+
+def test_toll_comes_from_the_network_lines_not_from_osm_tags():
+    on = {**edge(5, 3, names=("S7",)), "coords": [(54.00005, 18.01), (54.00005, 18.05)]}
+    crossing = {**edge(6, 1, names=("DK",), toll=True), "coords": [(53.995, 18.03), (54.005, 18.03)]}
+    parallel = {**edge(7, 2, names=("ul",), toll=True), "coords": [(54.001, 18.01), (54.001, 18.05)]}
+    r = compute_toll([on, crossing, parallel], {5: "PRIVATE"}, TARIFFS, 40, 6, on_date=D2027, net=_net())
+    assert r["toll_distance_km"] == 3.0 and r["total"] == round(3 * 0.58, 2)
+    assert r["sections"][0]["title"] == "A -- B" and r["private_km"] == 0
+
+
+def test_private_road_off_the_network_stays_orange():
+    e = {**edge(7, 2, names=("A1",)), "coords": [(52.0, 18.0), (52.1, 18.0)]}
+    r = compute_toll([e], {7: "PRIVATE"}, TARIFFS, 40, 6, on_date=D2027, net=_net())
+    assert r["private_km"] == 2.0 and r["total"] == 0
+
+
+def test_shipped_network_covers_the_toll_roads():
+    from app.etoll_net import TollNet
+    net = TollNet.load()
+    assert len(net.lines) == 2073 and len({x["id"] for x in net.lines if x.get("sure")}) > 950
+    mid = net.lines[0]["p"]
+    assert net.match(mid) is not None

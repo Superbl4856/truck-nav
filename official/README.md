@@ -1,7 +1,6 @@
 # Официальная база участков e-TOLL (ITD)
 
-Главный принцип: **ITD определяет, где и какой участок официально платный. OpenStreetMap только помогает найти его на карте.**
-Эта папка пока **не подключена** к навигатору Truck Nav (ни `resolve_toll_sections.py`, ни API, ни раскраска её не читают).
+Отсюда навигатор берёт названия и длины участков. Геометрия платной сети: `api/app/etoll_net.json.gz` (см. `scripts/build_etoll_net.py`).
 
 ```
 official/
@@ -16,12 +15,7 @@ official/
     reports/verification_report.md                               отчёт проверки полноты и точности
     reports/review_list.csv                                      строки, которые надо проверить вручную
     reports/diff_vs_toll_sections.csv                            расхождения со старым scripts/toll_sections.json
-  matching/
-    osm_matching.json                                            В. результаты сопоставления с OSM (пока все UNMATCHED)
-    osm_matching.schema.json                                     описание полей записи сопоставления
-    README.md
 ```
-Б. Географические данные OSM (координаты, ways, relations) в этой папке не хранятся: они берутся из карты и попадают только в `matching/`.
 
 ## official_toll_sections.json
 

@@ -288,32 +288,8 @@ def write_reports(db: dict, initial: list[dict], ignored: list[dict], alt_count:
         f.write("\n".join(L))
 
 
-def write_matching_skeleton(db: dict, path: str) -> None:
-    """Пустая структура сопоставления с OSM: каждый официальный участок присутствует со статусом UNMATCHED."""
-    ed = db["editions"][0]
-    recs = [{"section_id": s["section_id"], "edition_id": ed["edition_id"], "status": "UNMATCHED",
-             "failure_reason": "сопоставление с OSM ещё не выполнялось", "start": None, "end": None, "geometry": None,
-             "confidence": None, "method": None, "last_checked": None} for s in ed["sections"]]
-    out = {"schema_version": SCHEMA_VERSION, "official_source": "official/itd/official_toll_sections.json",
-           "osm_extract": None, "note": "Результаты сопоставления. Официальные данные здесь НЕ хранятся и не изменяются.",
-           "matches": recs}
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-        f.write("\n")
-
-
-def has_results(path: str) -> bool:
-    """True, если в файле уже лежат настоящие результаты сопоставления: их повторное извлечение перезаписывать не должно."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f).get("osm_extract") is not None
-    except (OSError, ValueError):
-        return False
-
-
 def main(argv=None) -> int:
     a = (argv if argv is not None else sys.argv[1:])
-    a_given = len(a) > 1
     pdf = a[0] if a else DEFAULT_PDF
     out_dir = a[1] if len(a) > 1 else HERE
     repo = os.path.dirname(os.path.dirname(HERE))
@@ -323,9 +299,6 @@ def main(argv=None) -> int:
         json.dump(db, f, ensure_ascii=False, indent=1)
         f.write("\n")
     write_reports(db, build_sections(extract_rows(pdf)[0]), ignored, alt, os.path.join(out_dir, "reports"), os.path.join(repo, "scripts", "toll_sections.json"))
-    match_path = os.path.join(out_dir if a_given else os.path.join(repo, "official", "matching"), "osm_matching.json")
-    if not has_results(match_path):
-        write_matching_skeleton(db, match_path)
     v = db["editions"][0]["verification"]
     print(f"участков {v['sections_total']}, сумма {v['total_length_m']} м, REVIEW {v['sections_review']}")
     return 0

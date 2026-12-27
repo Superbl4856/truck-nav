@@ -27,12 +27,9 @@ input[type=search]{width:100%;box-sizing:border-box;padding:6px}
   <div class="muted" id="info">Загрузка...</div>
   <div id="msg"></div>
   <h2>Категория (цвет)</h2><div id="cats"></div>
-  <h2>Статус (вид линии)</h2><div id="sts"></div>
-  <div class="muted">Сплошная линия — надёжно. Пунктир — не подтверждено. Пустые кружки — найдены только точки, линии нет.
-  Серая подложка — обычная карта. Маршруты этот слой не меняет.</div>
-  <h2>Не сопоставлены надёжно</h2>
+  <div class="muted">Все линии на карте платные. Нажмите на участок, чтобы увидеть название и длину.</div>
+  <h2>Поиск участка</h2>
   <input type="search" id="q" placeholder="Дорога или название, например S7">
-  <div class="muted"><a href="/etoll/unmatched.csv">Скачать весь список (CSV)</a></div>
   <div id="list"></div>
   <p><a href="/">← к планировщику маршрутов</a></p>
 </aside>
@@ -48,41 +45,26 @@ input[type=search]{width:100%;box-sizing:border-box;padding:6px}
   layer.group.addTo(map);
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, text) { var e = document.createElement(tag); if (text) e.textContent = text; return e; };
-  function check(box, kind, key, text, swatch) {
-    var l = el("label"), c = el("input"), s = el("span");
-    c.type = "checkbox"; c.checked = true; c.onchange = function () { layer.set(kind, key, c.checked); };
-    s.className = "sw"; s.style.borderTop = swatch;
-    l.append(c, s, el("span", text)); box.append(l);
-  }
   layer.load().then(function (d) {
-    var cnt = {}, km = {}, total = 0;
-    d.sections.forEach(function (s) { cnt[s.status] = (cnt[s.status] || 0) + 1; km[s.status] = (km[s.status] || 0) + s.m; total += s.m; });
-    $("info").textContent = d.sections.length + " участков ITD, редакция " + d.edition + ", " + (total / 1000).toFixed(1) + " км. " +
-      (d.osm ? "Карта OSM: " + (d.osm.data_timestamp || d.osm.file_obtained) : "Сопоставление ещё не выполнялось.");
-    Object.keys(layer.CAT).forEach(function (k) { check($("cats"), "cat", k, layer.CAT_NAME[k], "5px solid " + layer.CAT[k]); });
-    Object.keys(layer.ST).forEach(function (k) {
-      check($("sts"), "st", k, layer.ST[k] + ": " + (cnt[k] || 0) + " (" + Math.round((km[k] || 0) / 1000) + " км)",
-            "4px " + (k === "MATCHED" ? "solid" : k === "UNMATCHED" ? "dotted" : "dashed") + " #555");
+    $("info").textContent = "Сеть siatka_drog.json, названия из официального списка ITD от 1.02.2026.";
+    Object.keys(layer.CAT).forEach(function (k) {
+      var l = el("label"), c = el("input"), sw = el("span");
+      c.type = "checkbox"; c.checked = true; c.onchange = function () { layer.set(k, c.checked); };
+      sw.className = "sw"; sw.style.borderTop = "5px solid " + layer.CAT[k];
+      l.append(c, sw, el("span", layer.CAT_NAME[k])); $("cats").append(l);
     });
-    function list() {
-      var q = $("q").value.trim().toLowerCase(), box = $("list"), shown = 0, found = 0;
+    $("q").oninput = function () {
+      var q = $("q").value.trim().toLowerCase(), box = $("list");
       box.textContent = "";
-      d.sections.forEach(function (s) {
-        if (s.status === "MATCHED" || (q && (s.road + " " + s.name).toLowerCase().indexOf(q) < 0)) return;
-        found++;
-        if (shown >= 150) return;
-        shown++;
-        var row = el("div");
-        row.append(el("b", s.road + " · " + (s.m / 1000).toFixed(2) + " км · " + layer.ST[s.status]), el("br"), el("span", s.name));
-        row.onclick = function () {
-          if (!layer.show(s.id)) { row.append(el("div", "На карте показать нечего. " + s.reason)); row.onclick = null; }
-        };
-        box.append(row);
-      });
-      if (found > shown) box.append(el("p", "Показано " + shown + " из " + found + ". Уточните поиск."));
-    }
-    $("q").oninput = list;
-    list();
+      if (!q) return;
+      d.sections.filter(function (s) { return s.name && (s.road + " " + s.name).toLowerCase().indexOf(q) >= 0; })
+        .slice(0, 100).forEach(function (s) {
+          var row = el("div");
+          row.append(el("b", s.road + " · " + (s.m / 1000).toFixed(2) + " км"), el("br"), el("span", s.name));
+          row.onclick = function () { layer.show(s); };
+          box.append(row);
+        });
+    };
   }).catch(function (e) { $("info").textContent = ""; $("msg").textContent = e.message; });
 })();
 </script>

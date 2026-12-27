@@ -57,47 +57,14 @@ def vehicle_keys(gvw_t: float, euro_class: int, zero_emission: bool = False):
     return weight_key, euro_key
 
 
-def load_toll_ways(ways_path: str, overrides_path: str | None = None, extra_path: str | None = None):
-    """Возвращает ({way_id: 'AS'|'GPG'}, [предупреждения при запуске])."""
-    warnings: list[str] = []
-    ways: dict[int, str] = {}
-    p = Path(ways_path)
-    if p.is_file():
-        data = json.loads(p.read_text(encoding="utf-8"))
-        ways = {int(k): v for k, v in data.get("ways", {}).items()}
-    else:
-        warnings.append(
-            f"Файл платных участков {ways_path} не найден: платные дороги определяются "
-            "только по метке toll из карты. Запустите scripts/extract_toll_ways.py.")
-    if extra_path and Path(extra_path).is_file():
-        # участки из официального списка e-TOLL (новые с 1.02.2026), найденные scripts/resolve_toll_sections.py
-        ex = json.loads(Path(extra_path).read_text(encoding="utf-8"))
-        official = set()
-        for k, v in (ex.get("ways") or {}).items():
-            ways[int(k)] = v
-            official.add(int(k))
-        for k in (ex.get("private") or {}):  # дороги частных операторов: платные, но не через e-TOLL
-            if int(k) not in official:
-                ways[int(k)] = PRIVATE
-        if ex.get("resolved_m") is not None and ex.get("official_total_m"):
-            miss = ex["official_total_m"] - ex["resolved_m"]
-            if miss > 0:
-                warnings.append(
-                    f"Платные участки из официального списка e-TOLL найдены на карте не полностью: "
-                    f"{ex['resolved_m'] / 1000:.0f} из {ex['official_total_m'] / 1000:.0f} км "
-                    f"(самый новый отрезок карты в сверке: {ex.get('max_way_id')}). "
-                    f"Остальное смотрите в отчёте data/toll_network.json.")
-    else:
-        warnings.append(
-            "Нет файла data/toll_network.json: часть платных участков (в том числе новые с 1 февраля 2026) "
-            "может быть показана как бесплатная. Запустите update.bat.")
-    if overrides_path and Path(overrides_path).is_file():
-        ov = json.loads(Path(overrides_path).read_text(encoding="utf-8"))
-        for k, v in (ov.get("add") or {}).items():
-            ways[int(k)] = v
-        for k in ov.get("remove") or []:
-            ways.pop(int(k), None)
-    return ways, warnings
+def load_private_ways(extra_path: str | None):
+    """Платные дороги частных операторов (оранжевые): ({way_id: 'PRIVATE'}, [предупреждения]).
+    Платность по e-TOLL отсюда не берётся: она определяется только по сети etoll_net."""
+    if not (extra_path and Path(extra_path).is_file()):
+        return {}, ["Нет файла data/toll_network.json: платные дороги частных операторов (оранжевые) не показываются. "
+                    "Запустите update.bat."]
+    ex = json.loads(Path(extra_path).read_text(encoding="utf-8"))
+    return {int(k): PRIVATE for k in (ex.get("private") or {})}, []
 
 
 def _category_from_edge(edge: dict) -> str:
@@ -106,7 +73,7 @@ def _category_from_edge(edge: dict) -> str:
 
 def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
                  gvw_permitted_t: float, euro_class: int,
-                 zero_emission: bool = False, on_date: date | None = None) -> dict:
+                 zero_emission: bool = False, on_date: date | None = None, net=None) -> dict:
     on_date = on_date or date.today()
     period, period_warning = pick_period(tariffs, on_date)
     weight_key, euro_key = vehicle_keys(gvw_permitted_t, euro_class, zero_emission)
@@ -143,7 +110,8 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
     for e in edges:
         km = float(e.get("length", 0))
         way_id = e.get("way_id")
-        if toll_ways.get(way_id) == PRIVATE:
+        line = net.match(e.get("coords") or []) if net else None
+        if toll_ways.get(way_id) == PRIVATE and not line:
             gap = True
             coords = [tuple(c) for c in (e.get("coords") or [])]
             names = list(e.get("names") or [])
@@ -157,7 +125,13 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
             prev_priv = True
             continue
         prev_priv = False
-        if way_id in toll_ways:
+        title = None
+        if net:  # e-TOLL только по сети из siatka_drog; метка toll из карты OSM не учитывается
+            if not line:
+                gap = True
+                continue
+            cat, verified, title = line["c"], True, line.get("name")
+        elif way_id in toll_ways:
             cat, verified = toll_ways[way_id], True
         elif e.get("toll"):
             cat, verified = _category_from_edge(e), False
@@ -172,14 +146,14 @@ def compute_toll(edges: list[dict], toll_ways: dict[int, str], tariffs: dict,
         total += cost
         coords = [tuple(c) for c in (e.get("coords") or [])]
         last = sections[-1] if sections else None
-        if last and not gap and last["_key"] == (cat, verified, names):
+        if last and not gap and last["_key"] == (cat, verified, names, title):
             last["km"] += km
             last["cost"] += cost
             if last["_coords"] and coords[:1] == last["_coords"][-1:]:
                 coords = coords[1:]
             last["_coords"] += coords
         else:
-            sections.append({"_key": (cat, verified, names), "category": cat,
+            sections.append({"_key": (cat, verified, names, title), "category": cat, "title": title,
                              "roads": list(names), "verified": verified,
                              "rate": rates[cat], "km": km, "cost": cost,
                              "_coords": coords})

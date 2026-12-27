@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-import os
 import re
 import json
 from datetime import date, datetime
@@ -15,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .config import get_settings
 from . import corrections as corr
@@ -25,7 +24,8 @@ from .restrict import (check_way, load_geometry, load_restrictions, restricted_s
                        restrictions_geojson, load_weigh)
 from . import saved
 from .models import RouteRequest, SaveRouteRequest, Vehicle
-from .toll import compute_toll, load_toll_ways, load_tariffs
+from .etoll_net import TollNet
+from .toll import compute_toll, load_private_ways, load_tariffs
 from .valhalla import ValhallaClient, ValhallaError
 
 
@@ -36,8 +36,8 @@ async def lifespan(app: FastAPI):
     app.state.http = http
     app.state.valhalla = ValhallaClient(s["valhalla_url"], http)
     app.state.tariffs = load_tariffs(s["tariffs_path"])
-    app.state.toll_ways, app.state.startup_warnings = load_toll_ways(
-        s["toll_ways_path"], s["toll_overrides_path"], s["toll_extra_path"])
+    app.state.toll_ways, app.state.startup_warnings = load_private_ways(s["toll_extra_path"])
+    app.state.etoll_net = TollNet.load(s["etoll_net_path"])
     app.state.restrictions, r_warn = load_restrictions(s["restricted_ways_path"])
     app.state.restricted_geo = load_geometry(s["restricted_geo_path"])
     app.state.weigh = load_weigh(s["weigh_path"])
@@ -290,7 +290,7 @@ async def build_route(req: RouteRequest, st) -> dict:
     if trace_ok:
         toll = compute_toll(edges, st.toll_ways, st.tariffs,
                             req.toll.gvw_permitted_t, req.toll.euro_class,
-                            req.toll.zero_emission, req.date or date.today())
+                            req.toll.zero_emission, req.date or date.today(), net=st.etoll_net)
         warnings = warnings + toll["warnings"]
 
     restricted = restricted_sections(edges, st.restrictions, req.vehicle, allow) if st.restrictions else []
@@ -478,16 +478,8 @@ async def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
-# ---------------------------------------------------------------- экран участков e-TOLL (только показ, на маршруты не влияет)
-ETOLL_MAP_DIR = os.environ.get("ETOLL_MAP_DIR", "/data/etoll_map")
+# ---------------------------------------------------------------- экран участков e-TOLL (та же сеть, что и в расчёте)
 _NO_CACHE = {"Cache-Control": "no-cache"}
-
-
-def _etoll_data(name: str, media: str) -> FileResponse:
-    p = Path(ETOLL_MAP_DIR) / name
-    if not p.is_file():
-        raise HTTPException(404, "Данные карты участков не собраны: запустите show_etoll_map.bat")
-    return FileResponse(p, media_type=media, headers=_NO_CACHE)
 
 
 @app.get("/etoll", include_in_schema=False)
@@ -500,11 +492,6 @@ async def etoll_script():
     return FileResponse(Path(__file__).parent / "static" / "etoll-layer.js", media_type="application/javascript", headers=_NO_CACHE)
 
 
-@app.get("/etoll/data.json", include_in_schema=False)
-async def etoll_data():
-    return _etoll_data("etoll.json", "application/json")
-
-
-@app.get("/etoll/unmatched.csv", include_in_schema=False)
-async def etoll_unmatched():
-    return _etoll_data("unmatched.csv", "text/csv; charset=utf-8")
+@app.get("/etoll/data.json")
+async def etoll_data(request: Request):
+    return JSONResponse({"sections": request.app.state.etoll_net.map_sections()}, headers=_NO_CACHE)

@@ -501,9 +501,9 @@ function render(d) {
   if (t && t.sections.length) {
     h += `<details style="margin-top:8px" open><summary>Платные участки (${t.sections.length})</summary><table>
       <tr><th>Дорога</th><th class="n">км</th><th class="n">zł</th></tr>` +
-      t.sections.map((s, i) => `<tr class="sec" data-i="${i}"><td>${esc(s.roads.join(", ") || s.category_label)}${s.verified ? "" : " ~"}</td>
+      t.sections.map((s, i) => `<tr class="sec" data-i="${i}"><td>${esc(s.roads.join(", ") || s.category_label)}${s.title ? "<br><small>" + esc(s.title) + "</small>" : ""}</td>
         <td class="n">${s.km.toFixed(1)}</td><td class="n">${s.cost.toFixed(2)}</td></tr>`).join("") +
-      `</table><div class="hint">~ — оценка: участок помечен платным в карте, но его нет в списке e-TOLL.</div></details>`;
+      `</table></details>`;
   }
   const rs = d.restricted || [];
   if (rs.length) {

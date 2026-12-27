@@ -1,3 +1,4 @@
+import gzip
 import json
 
 from fastapi.testclient import TestClient
@@ -24,7 +25,8 @@ class FakeValhalla:
                                          "street_names": ["A2"], "begin_shape_index": 0}]}]}
 
     async def trace_edges(self, shape, truck_options, costing="truck"):
-        return [{"way_id": 100, "length": 100.0, "road_class": "motorway", "names": ["A2"]},
+        return [{"way_id": 100, "length": 100.0, "road_class": "motorway", "names": ["A2"],
+                 "coords": [(52.0, 18.0), (52.0, 18.1)]},
                 {"way_id": 555, "length": 20.5, "road_class": "residential", "names": ["ul. X"]}]
 
 
@@ -34,6 +36,9 @@ def make_client(monkeypatch, tmp_path):
     monkeypatch.setenv("TOLL_WAYS_PATH", str(ways))
     monkeypatch.setenv("TOLL_OVERRIDES_PATH", str(tmp_path / "none.json"))
     monkeypatch.setenv("RESTRICTED_WAYS_PATH", str(tmp_path / "restr.json"))
+    net = tmp_path / "net.json.gz"
+    net.write_bytes(gzip.compress(json.dumps({"lines": [{"c": "AS", "p": [[52.0, 18.0], [52.0, 18.1]]}]}).encode()))
+    monkeypatch.setenv("ETOLL_NET_PATH", str(net))
     from app.main import app
     return TestClient(app)
 
@@ -100,3 +105,9 @@ def test_app_file_and_map_info(monkeypatch, tmp_path):
         assert "attachment" in r.headers["content-disposition"]
         assert c.get("/map/info").json()["available"] is False
         assert c.get("/map/poland.mbtiles").status_code == 404
+
+
+def test_etoll_map_shows_the_same_network(monkeypatch, tmp_path):
+    with make_client(monkeypatch, tmp_path) as c:
+        assert c.get("/etoll").status_code == 200
+        assert c.get("/etoll/data.json").json()["sections"][0]["lines"] == [[[52.0, 18.0], [52.0, 18.1]]]

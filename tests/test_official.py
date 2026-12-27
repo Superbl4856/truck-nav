@@ -12,7 +12,6 @@ import extract_official_sections as ex  # noqa: E402
 
 DB = ROOT / "official" / "itd" / "official_toll_sections.json"
 PDF = ROOT / "official" / "itd" / "source" / "list-of-toll-sections-in-e-toll-from-2026-02-01.pdf"
-MATCH = ROOT / "official" / "matching" / "osm_matching.json"
 
 
 def _db():
@@ -41,8 +40,6 @@ def test_source_pdf_is_the_recorded_historical_copy_and_content_hash_matches():
 def test_extraction_is_reproducible(tmp_path):
     assert ex.main([str(PDF), str(tmp_path)]) == 0
     assert (tmp_path / "official_toll_sections.json").read_text("utf-8") == DB.read_text("utf-8")
-    if json.loads(MATCH.read_text("utf-8"))["osm_extract"] is None:      # пока в репозитории пустая заготовка
-        assert (tmp_path / "osm_matching.json").read_text("utf-8") == MATCH.read_text("utf-8")
 
 
 def test_names_are_kept_as_in_pdf_not_normalised():
@@ -103,17 +100,6 @@ def test_build_sections_flags_bad_rows_without_fixing_them():
     assert a["length_m"] == 1200 and a["verification_status"] == "OK" and (a["start_point"], a["end_point"]) == ("A", "B")
     assert b["verification_status"] == "REVIEW" and b["length_m"] is None and b["start_point"] is None
     assert len(b["verification_notes"]) >= 3
-
-
-def test_matching_skeleton_keeps_every_section_unmatched_and_has_no_official_data():
-    m = json.loads(MATCH.read_text("utf-8"))
-    if m["osm_extract"] is not None:
-        pytest.skip("в файле уже настоящие результаты: их проверяет validate_matching.py")
-    ids = [s["section_id"] for s in _db()["editions"][0]["sections"]]
-    assert [x["section_id"] for x in m["matches"]] == ids
-    assert {x["status"] for x in m["matches"]} == {"UNMATCHED"}
-    assert all(x["failure_reason"] for x in m["matches"])
-    assert not {"length_m", "name_as_in_source", "road_number"} & set(m["matches"][0])
 
 
 def test_existing_truck_nav_files_are_not_touched_by_the_official_base():
