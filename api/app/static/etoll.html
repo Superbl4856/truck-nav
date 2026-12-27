@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Участки e-TOLL</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+html,body{margin:0;height:100%;font:14px/1.4 system-ui,sans-serif}
+body{display:flex}
+aside{width:340px;flex:none;overflow:auto;padding:12px 14px;box-sizing:border-box;border-right:1px solid #ccc;background:#fff}
+#map{flex:1}
+h1{font-size:18px;margin:0 0 4px}
+h2{font-size:14px;margin:14px 0 4px}
+label{display:flex;gap:8px;align-items:center;margin:3px 0}
+.sw{display:inline-block;width:26px;border-top:5px solid #555}
+.muted{color:#777;font-size:12px}
+input[type=search]{width:100%;box-sizing:border-box;padding:6px}
+#list div{padding:6px 0;border-bottom:1px solid #eee;cursor:pointer}
+#msg{color:#b00020;font-weight:600}
+@media (max-width:700px){body{flex-direction:column}aside{width:100%;height:45%;border-right:0;border-bottom:1px solid #ccc}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Платные участки e-TOLL</h1>
+  <div class="muted" id="info">Загрузка...</div>
+  <div id="msg"></div>
+  <h2>Категория (цвет)</h2><div id="cats"></div>
+  <h2>Статус (вид линии)</h2><div id="sts"></div>
+  <div class="muted">Сплошная линия — надёжно. Пунктир — не подтверждено. Пустые кружки — найдены только точки, линии нет.
+  Серая подложка — обычная карта. Маршруты этот слой не меняет.</div>
+  <h2>Не сопоставлены надёжно</h2>
+  <input type="search" id="q" placeholder="Дорога или название, например S7">
+  <div class="muted"><a href="/etoll/unmatched.csv">Скачать весь список (CSV)</a></div>
+  <div id="list"></div>
+  <p><a href="/">← к планировщику маршрутов</a></p>
+</aside>
+<div id="map"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>window.ETOLL_STANDALONE = true;</script>
+<script src="/etoll-layer.js"></script>
+<script>
+(function () {
+  var map = L.map("map").setView([52.0, 19.4], 6);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "© участники OpenStreetMap"}).addTo(map);
+  var layer = EtollLayer(map);
+  layer.group.addTo(map);
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, text) { var e = document.createElement(tag); if (text) e.textContent = text; return e; };
+  function check(box, kind, key, text, swatch) {
+    var l = el("label"), c = el("input"), s = el("span");
+    c.type = "checkbox"; c.checked = true; c.onchange = function () { layer.set(kind, key, c.checked); };
+    s.className = "sw"; s.style.borderTop = swatch;
+    l.append(c, s, el("span", text)); box.append(l);
+  }
+  layer.load().then(function (d) {
+    var cnt = {}, km = {}, total = 0;
+    d.sections.forEach(function (s) { cnt[s.status] = (cnt[s.status] || 0) + 1; km[s.status] = (km[s.status] || 0) + s.m; total += s.m; });
+    $("info").textContent = d.sections.length + " участков ITD, редакция " + d.edition + ", " + (total / 1000).toFixed(1) + " км. " +
+      (d.osm ? "Карта OSM: " + (d.osm.data_timestamp || d.osm.file_obtained) : "Сопоставление ещё не выполнялось.");
+    Object.keys(layer.CAT).forEach(function (k) { check($("cats"), "cat", k, layer.CAT_NAME[k], "5px solid " + layer.CAT[k]); });
+    Object.keys(layer.ST).forEach(function (k) {
+      check($("sts"), "st", k, layer.ST[k] + ": " + (cnt[k] || 0) + " (" + Math.round((km[k] || 0) / 1000) + " км)",
+            "4px " + (k === "MATCHED" ? "solid" : k === "UNMATCHED" ? "dotted" : "dashed") + " #555");
+    });
+    function list() {
+      var q = $("q").value.trim().toLowerCase(), box = $("list"), shown = 0, found = 0;
+      box.textContent = "";
+      d.sections.forEach(function (s) {
+        if (s.status === "MATCHED" || (q && (s.road + " " + s.name).toLowerCase().indexOf(q) < 0)) return;
+        found++;
+        if (shown >= 150) return;
+        shown++;
+        var row = el("div");
+        row.append(el("b", s.road + " · " + (s.m / 1000).toFixed(2) + " км · " + layer.ST[s.status]), el("br"), el("span", s.name));
+        row.onclick = function () {
+          if (!layer.show(s.id)) { row.append(el("div", "На карте показать нечего. " + s.reason)); row.onclick = null; }
+        };
+        box.append(row);
+      });
+      if (found > shown) box.append(el("p", "Показано " + shown + " из " + found + ". Уточните поиск."));
+    }
+    $("q").oninput = list;
+    list();
+  }).catch(function (e) { $("info").textContent = ""; $("msg").textContent = e.message; });
+})();
+</script>
+</body>
+</html>

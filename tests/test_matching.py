@@ -36,7 +36,7 @@ def _dual(junctions=(("Alfa", 1), ("Beta", 5), ("Gamma", 9)), back=True):
 
 def _official(tmp_path, rows):
     secs = [{"section_id": f"ITD-2026-02-01-{i:04d}", "order": i, "road_category": "S", "road_number": "S99",
-             "start_point": a, "end_point": b, "length_m": m} for i, (a, b, m) in enumerate(rows, 1)]
+             "start_point": a, "end_point": b, "name_as_in_source": f"{a} -- {b}", "length_m": m} for i, (a, b, m) in enumerate(rows, 1)]
     import hashlib
     h = hashlib.sha256(json.dumps(secs, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     doc = {"editions": [{"edition_id": "2026-02-01", "verification": {"content_sha256": h}, "sections": secs}]}

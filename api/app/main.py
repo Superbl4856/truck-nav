@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 import re
 import json
 from datetime import date, datetime
@@ -475,3 +476,35 @@ async def map_file():
 @app.get("/", include_in_schema=False)
 async def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
+# ---------------------------------------------------------------- экран участков e-TOLL (только показ, на маршруты не влияет)
+ETOLL_MAP_DIR = os.environ.get("ETOLL_MAP_DIR", "/data/etoll_map")
+_NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+def _etoll_data(name: str, media: str) -> FileResponse:
+    p = Path(ETOLL_MAP_DIR) / name
+    if not p.is_file():
+        raise HTTPException(404, "Данные карты участков не собраны: запустите show_etoll_map.bat")
+    return FileResponse(p, media_type=media, headers=_NO_CACHE)
+
+
+@app.get("/etoll", include_in_schema=False)
+async def etoll_page():
+    return FileResponse(Path(__file__).parent / "static" / "etoll.html", headers=_NO_CACHE)
+
+
+@app.get("/etoll-layer.js", include_in_schema=False)
+async def etoll_script():
+    return FileResponse(Path(__file__).parent / "static" / "etoll-layer.js", media_type="application/javascript", headers=_NO_CACHE)
+
+
+@app.get("/etoll/data.json", include_in_schema=False)
+async def etoll_data():
+    return _etoll_data("etoll.json", "application/json")
+
+
+@app.get("/etoll/unmatched.csv", include_in_schema=False)
+async def etoll_unmatched():
+    return _etoll_data("unmatched.csv", "text/csv; charset=utf-8")

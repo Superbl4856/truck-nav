@@ -32,3 +32,10 @@
 
 ## Файлы отчётов
 `reports/statistics.md`, `reports/problem_sections.csv`, `reports/no_geometry.csv`, `reports/validation_report.md`.
+
+## Карта участков
+
+`show_etoll_map.bat` обновляет программу, при необходимости сопоставляет участки (`run_map.py`), собирает
+`data/etoll_map/` (`build_map.py`), перезапускает сервер и открывает `http://localhost:8080/etoll`. В планировщике тот же
+слой включается галочкой «Участки e-TOLL (проверка)» в списке слоёв. Слой только показывает участки и в расчёте маршрута
+и стоимости не участвует.
