@@ -24,12 +24,32 @@ jobs:
         run: |
           pip install -r api/requirements.txt pytest osmium jsonschema
           python -m pytest -q tests
-      - name: Download Poland (Geofabrik)
+      - uses: actions/cache/restore@v4
+        id: pbf
+        with:
+          path: valhalla_data/poland-latest.osm.pbf
+          key: poland-pbf-2026-12-27
+      - name: Download Poland
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           mkdir -p valhalla_data out
-          curl -fL --retry 3 -o valhalla_data/poland-latest.osm.pbf https://download.geofabrik.de/europe/poland-latest.osm.pbf
-          ls -l valhalla_data
+          f=valhalla_data/poland-latest.osm.pbf
+          if [ ! -s $f ]; then
+            for url in https://download.geofabrik.de/europe/poland-latest.osm.pbf https://download.openstreetmap.fr/extracts/europe/poland-latest.osm.pbf; do
+              echo "Source: $url"
+              rm -f $f
+              # give up if slower than 2 MB/s for a minute, then try the next source
+              curl -fL --speed-limit 2000000 --speed-time 60 --max-time 1500 -o $f "$url" && break
+              rm -f $f
+            done
+          fi
+          test -s $f
+          ls -l $f
+      - uses: actions/cache/save@v4
+        if: steps.pbf.outputs.cache-hit != 'true'
+        with:
+          path: valhalla_data/poland-latest.osm.pbf
+          key: poland-pbf-2026-12-27
       - name: Match 1037 sections and build map
         run: |
           python official/matching/run_map.py valhalla_data/poland-latest.osm.pbf | tee out/matching.log
