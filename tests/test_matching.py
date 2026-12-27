@@ -127,3 +127,22 @@ def test_validator_catches_damaged_results(tmp_path):
     assert broken(lambda x: x["matches"][0]["geometry"]["directions"][0]["coordinates"].insert(1, [52.0, 21.0]))
     assert broken(lambda x: x["matches"][0]["geometry"]["directions"].pop())
     assert broken(lambda x: x["matches"][0].update(status="GOOD"))["JSON Schema"]
+
+
+def test_length_inside_a_section_is_the_largest_reliable_value(tmp_path):
+    nodes, ways = _dual()
+    out, _ = _run(tmp_path, [("Węzeł Alfa", "Węzeł Beta", SEC)], nodes, ways)
+    g = out["matches"][0]["geometry"]
+    assert g["length_rule"] == "максимум из достоверных"
+    assert g["found_length_m"] == max(d["found_length_m"] for d in g["directions"])
+
+
+def test_free_gap_between_paid_sections_is_the_smallest_value(tmp_path):
+    nodes, ways = _dual(junctions=(("Alfa", 1), ("Beta", 4), ("Gamma", 7), ("Delta", 10)))
+    step = 2055  # 3 шага по 0.01 градуса долготы
+    out, _ = _run(tmp_path, [("Węzeł Alfa", "Węzeł Beta", step), ("Węzeł Gamma", "Węzeł Delta", step)], nodes, ways)
+    first = out["matches"][0]
+    assert [m["status"] for m in out["matches"]] == ["MATCHED", "MATCHED"]
+    gap = first["free_gap_after"]
+    assert gap["length_m"] == min(gap["candidates_m"]) and 1900 < gap["length_m"] < 2200
+    assert "free_gap_after" not in out["matches"][1]

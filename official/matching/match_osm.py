@@ -30,6 +30,7 @@ END_RADIUS = 400.0      # где искать начало/конец проез
 SEQ_GAP_M = 800.0       # конец участка и начало следующего не должны расходиться дальше
 OVERLAP_SHARE = 0.30    # общая часть двух участков (доля более короткого), выше которой это подозрение на двойной учёт
 OWN_REF_SHARE = 0.90    # доля пути по отрезкам с собственным номером дороги
+GAP_LIMIT_M = 20000.0     # дальше этого соседние по списку участки не считаются разделёнными бесплатным промежутком
 STATUSES = ("MATCHED", "PARTIAL", "AMBIGUOUS", "REVIEW", "UNMATCHED")
 
 
@@ -166,9 +167,14 @@ def match_one(sec: dict, row: dict, osm: dict, cache: dict) -> dict:
         rec["reasons"] = [rec["failure_reason"]] + ([why] if why else [])
         return rec
     main = min(keep, key=lambda d: abs(d["found_length_m"] - m))
+    # Правило расстояний: внутри платного участка из достоверных значений берётся максимальное. Достоверное = путь идёт по
+    # своему номеру дороги и не длиннее официальной длины более чем на допуск (иначе это объезд). Официальная длина не меняется.
+    reliable = [d for d in keep if d["own_ref_share"] >= OWN_REF_SHARE and d["found_length_m"] <= m * (1 + LEN_TOL)]
     rec["geometry"] = {"way_ids": sorted({w for d in keep for w in d["way_ids"]}),
                        "relation_ids": sorted({r for d in keep for r in d["relation_ids"]}),
-                       "found_length_m": main["found_length_m"], "directions": keep}
+                       "found_length_m": max(d["found_length_m"] for d in reliable) if reliable else main["found_length_m"],
+                       "length_rule": "максимум из достоверных" if reliable else "нет достоверных значений: ближайшее к официальной",
+                       "directions": keep}
     anchors_ok = all(row.get(k) in ("точное", "подтверждено географией") for k in ("conf_a", "conf_b")) and \
         max(ea["snap"], eb["snap"]) <= dg.SNAP_OK_M
     ch = rec["checks"]
@@ -266,6 +272,29 @@ def cross_checks(secs: list[dict], recs: list[dict]) -> None:
                 demote(recs[k], f"{round(100 * share)}% геометрии общее с участком {secs[other]['section_id']} (двойной учёт?)")
 
 
+def free_gaps(secs: list[dict], recs: list[dict], ends: list, osm: dict, cache: dict) -> None:
+    """Бесплатный промежуток между соседними по списку участками одной дороги (их названия концов не стыкуются):
+    из достоверных значений берётся минимальное. Только для пар, где оба участка MATCHED. Официальные данные не меняет."""
+    for i in range(len(secs) - 1):
+        a, b = secs[i], secs[i + 1]
+        if a["road"] != b["road"] or rs.norm(a["to"]) == rs.norm(b["from"]) or not (ends[i] and ends[i + 1]) \
+                or recs[i]["status"] != "MATCHED" or recs[i + 1]["status"] != "MATCHED":
+            continue
+        tok = rs.road_token(a["road"])[0]
+        g = dg.graph_for(tok, osm, cache)
+        values = []
+        for u, v in ((ends[i][1], ends[i + 1][0]), (ends[i + 1][0], ends[i][1])):
+            if u == v:
+                values.append(0)
+                continue
+            found = route(g, u, v, limit=GAP_LIMIT_M)
+            if found and all(tok in osm["all"][w]["own_toks"] for w in found[2]):
+                values.append(round(found[0]))
+        if values:
+            recs[i]["free_gap_after"] = {"to_section": recs[i + 1]["section_id"], "length_m": min(values),
+                                         "candidates_m": values, "rule": "минимум из достоверных"}
+
+
 def write_reports(out: dict, secs: list[dict], outdir: str) -> None:
     rep = os.path.join(outdir, "reports")
     os.makedirs(rep, exist_ok=True)
@@ -331,7 +360,7 @@ def run(pbf: str, outdir: str = HERE, official: str = OFFICIAL) -> dict:
     cache: dict = {}
     ctx = dg.build_context(secs, osm, idx, cache, cross_nodes)
     today = date.today().isoformat()
-    recs = []
+    recs, ends = [], []
     for i, s in enumerate(secs):
         row = dg.analyse(s, osm, idx, cache, cross_nodes, any_g, ctx, i)
         rec = {"section_id": s["section_id"], "edition_id": ed["edition_id"]}
@@ -339,9 +368,12 @@ def run(pbf: str, outdir: str = HERE, official: str = OFFICIAL) -> dict:
         rec["source"] = {"file": info["file"], "sha256": info["sha256"], "obtained": info["file_obtained"]}
         rec["last_checked"] = today
         recs.append(rec)
+        ea, eb = chosen_entry(row, "A"), chosen_entry(row, "B")
+        ends.append((ea["node"], eb["node"]) if ea and eb else None)
         if (i + 1) % 100 == 0:
             print(f"  разобрано {i + 1} из {len(secs)}", flush=True)
     cross_checks(secs, recs)
+    free_gaps(secs, recs, ends, osm, cache)
     out = {"schema_version": 1, "official_source": "official/itd/official_toll_sections.json",
            "official_edition_id": ed["edition_id"], "official_content_sha256": ed["verification"]["content_sha256"],
            "osm_extract": info, "note": "Результаты сопоставления. Официальные данные здесь НЕ хранятся и не изменяются.",

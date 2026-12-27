@@ -12,3 +12,4 @@ android/build/
 android/app/build/
 data/restricted_geo.json
 data/weigh.json
+route_results/
