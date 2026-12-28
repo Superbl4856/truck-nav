@@ -60,7 +60,7 @@ const clean = t => String(t || "").replace(/\s+/g, " ").replace(/\s+([.,])/g, "$
 const S = {
   remote: [],
   map: null, hasTiles: false, night: ls("night") === "1", layer: ls("layer") || "map", showRestr: ls("showRestr") !== "0", showEtoll: ls("showEtoll") === "1", headUp: true, follow: true, muted: ls("muted") === "1",
-  route: null, geo: null, nav: null, mode: "home", gpsOn: null, markers: [], me: null, lastHeading: 0,
+  route: null, geo: null, nav: null, mode: "map", gpsTest: false, centerOnFix: true, gpsOn: null, markers: [], me: null, lastHeading: 0,
   lastSaid: "", lastFix: null, cbs: {}, cbId: 1, watchId: null
 };
 
@@ -321,10 +321,14 @@ const osm = (function () {
 
 // ---------- карта ----------
 function mapInfo() { try { return A ? JSON.parse(A.mapInfo()) : {exists: false, mb: 0}; } catch (e) { return {exists: false, mb: 0}; } }
+function lastCenter() {
+  const p = String(ls("lastpos") || "").split(",").map(Number);
+  return p.length === 2 && p[0] && p[1] ? [p[1], p[0]] : null;
+}
 function initMap() {
   S.hasTiles = mapInfo().exists;
   try {
-    S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: [19.4, 52.1], zoom: 5.4,
+    S.map = new maplibregl.Map({container: "map", style: makeStyle(S.hasTiles, S.night, S.layer), center: lastCenter() || [19.4, 52.1], zoom: lastCenter() ? 13 : 5.4,
       attributionControl: false, fadeDuration: 0, maxPitch: 60});
     S.map.on("style.load", addRestrLayers);
     S.map.on("style.load", addCorrLayers);
@@ -333,7 +337,7 @@ function initMap() {
     S.map.on("styledata", () => { if (S.restr && S.map.isStyleLoaded() && !S.map.getSource("rdb")) addRestrLayers(); });
     S.map.on("styledata", () => { if (S.geo && S.map.isStyleLoaded() && !S.map.getSource("route")) addRouteLayers(); });
     S.map.on("moveend", signs.draw);
-    S.map.on("dragstart", () => { if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
+    S.map.on("dragstart", () => { S.centerOnFix = false; if (S.nav) { S.follow = false; $("btnRecenter").hidden = false; } });
     S.map.on("error", e => console.log("map error", e && e.error && e.error.message));
   } catch (e) { S.map = null; showHomeMsg("Карта не запустилась: " + e.message, true); }
 }
@@ -369,8 +373,8 @@ function addRouteLayers() {
   line("route-done", "done", {"line-color": "#1f9d55", "line-opacity": 0.35, "line-width": W(1, 0)});
   line("route-tolldone", "tolldone", {"line-color": "#0a84ff", "line-opacity": 0.35, "line-width": W(1, 0)});
   line("route-privdone", "privdone", {"line-color": "#ff7a00", "line-opacity": 0.35, "line-width": W(1, 0)});
-  // впереди: тонкие красные края, внутри свой цвет и стрелки по направлению
-  line("route-casing", "route", {"line-color": "#e5262b", "line-width": W(1, 4)});
+  // впереди: тонкие края (днём красные, ночью жёлтые), внутри свой цвет и стрелки по направлению
+  line("route-casing", "route", {"line-color": S.night ? "#ffd60a" : "#e5262b", "line-width": W(1, 4)});
   line("route-line", "route", {"line-color": "#1f9d55", "line-width": W(1, 0)});
   line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": W(1, 0)});
   line("route-priv", "priv", {"line-color": "#ff7a00", "line-width": W(1, 0)});
@@ -479,10 +483,23 @@ function placeMe(lat, lon, heading) {
 // ---------- экраны ----------
 function show(mode) {
   S.mode = mode;
-  $("home").hidden = mode !== "home";
+  $("home").hidden = true;   // меню открывается только кнопкой ☰
+  $("mapbar").hidden = mode !== "map";
   $("preview").hidden = mode !== "preview";
   $("hud").hidden = mode !== "nav";
 }
+function openMenu() { refreshRoutes(); renderChips(); renderCorrHome(); $("home").hidden = false; }
+function closeMenu() { $("home").hidden = true; }
+$("mMenu").onclick = openMenu;
+$("btnMenu").onclick = openMenu;
+$("btnToMap").onclick = closeMenu;
+function goToMe() {
+  if (S.lastFix && S.map) S.map.easeTo({center: [S.lastFix.lon, S.lastFix.lat], zoom: Math.max(S.map.getZoom(), 15), bearing: 0, pitch: 0, duration: 500});
+  else { S.centerOnFix = true; native.startGps(); }
+}
+$("mLoc").onclick = goToMe;
+// карта свёрнута — GPS не нужен (во время ведения по маршруту он продолжает работать)
+document.addEventListener("visibilitychange", () => { if (S.nav) return; if (document.hidden) native.stopGps(); else native.startGps(); });
 function applyStyle() { if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night, S.layer), {diff: false}); }
 function showLayers() {
   document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.classList.toggle("on", b.dataset.l === S.layer));
@@ -495,6 +512,7 @@ window.__back = function () {
   if (!$("signMenu").hidden) { $("signMenu").hidden = true; return true; }
   if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
+  if (!$("home").hidden) { closeMenu(); return true; }
   if (S.nav) { $("confirm").hidden = false; return true; }
   if (S.mode === "preview") { closePreview(); return true; }
   return false;
@@ -550,6 +568,7 @@ $("routes").addEventListener("click", e => {
 
 function openRoute(id) {
   try {
+    if (S.nav) stopNav();   // из меню открыли другой маршрут
     const text = store.read(id); if (!text) throw new Error("файл маршрута не найден");
     const r = prepare(JSON.parse(text));
     showRoute(r); fitRoute(r);
@@ -561,7 +580,7 @@ function openRoute(id) {
   } catch (e) { showHomeMsg("Не удалось открыть маршрут: " + e.message, true); }
 }
 function closePreview() {
-  show("home");
+  show("map"); openMenu();
   clearMarkers(); S.route = null; S.geo = null;
   if (S.map) ["route", "done", "toll", "priv", "tolldone", "privdone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "priv" || id === "tolldone" || id === "privdone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
 }
@@ -575,7 +594,7 @@ function say(t) {
   S.lastSaid = t;
   if (!S.muted) native.speak(t);
 }
-function setMuted(v) { S.muted = v; ls("muted", v ? "1" : "0"); $("btnMute").textContent = v ? "🔇" : "🔊"; if (v && A) A.stopSpeak(); }
+function setMuted(v) { S.muted = v; ls("muted", v ? "1" : "0"); $("btnMute").textContent = $("mMute").textContent = v ? "🔇" : "🔊"; if (v && A) A.stopSpeak(); }
 
 // ---------- иконки поворотов ----------
 const TURN_ANGLE = {9: 45, 10: 90, 11: 135, 12: 180, 13: -180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 25, 24: -25, 37: 20, 38: -20};
@@ -653,22 +672,23 @@ function stopNav() {
   $("confirm").hidden = true;
   if (S.route) { S.geo = buildGeo(S.route); Object.keys(S.geo).forEach(id => setGeo(id, S.geo[id])); }
   if (S.map) S.map.easeTo({bearing: 0, pitch: 0, padding: {top: 0, bottom: 0, left: 0, right: 0}, duration: 400});
-  if (S.route) { show("preview"); fitRoute(S.route); } else show("home");
+  if (S.route) { show("preview"); fitRoute(S.route); } else show("map");
+  native.startGps();
 }
 $("cNo").onclick = () => { $("confirm").hidden = true; };
 $("cYes").onclick = stopNav;
-$("btnMute").onclick = () => setMuted(!S.muted);
+$("btnMute").onclick = $("mMute").onclick = () => setMuted(!S.muted);
 $("btnNorth").onclick = () => {
   S.headUp = !S.headUp; $("btnNorth").textContent = S.headUp ? "⬆" : "N";
   if (S.lastFix) followCamera(S.lastFix, S.lastPos);
 };
-$("btnLayers").onclick = showLayers;
+$("btnLayers").onclick = $("mLayers").onclick = showLayers;
 $("pvLayers").onclick = showLayers;
 $("lmClose").onclick = () => { $("layerMenu").hidden = true; };
 document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.onclick = () => {
   S.layer = b.dataset.l; ls("layer", S.layer); applyStyle(); $("layerMenu").hidden = true;
 });
-$("btnNight").onclick = () => {
+$("btnNight").onclick = $("mNight").onclick = () => {
   S.night = !S.night; ls("night", S.night ? "1" : "0");
   applyStyle();
 };
@@ -678,7 +698,12 @@ document.querySelectorAll("#demobar button").forEach(b => b.onclick = () => { if
 function handleFix(f) {
   if (S.nav && S.nav.demo && f.demo !== true && S.nav.timer && f._real) return;
   S.lastFix = f;
-  if (!S.nav) { if (S.mode === "home") S.gpsOn = true; placeMe(f.lat, f.lon, f.bearing || S.lastHeading); return; }
+  if (!S.nav) {
+    S.gpsOn = true; S.lastPos = {lat: f.lat, lon: f.lon};
+    placeMe(f.lat, f.lon, f.bearing || S.lastHeading); ls("lastpos", f.lat.toFixed(5) + "," + f.lon.toFixed(5));
+    if (S.centerOnFix && S.mode === "map" && S.map) { S.centerOnFix = false; S.map.jumpTo({center: [f.lon, f.lat], zoom: 15}); }
+    return;
+  }
   navUpdate(f);
 }
 
@@ -891,13 +916,13 @@ $("btnVoice").onclick = () => {
 };
 $("btnGps").onclick = () => {
   $("testOut").textContent = "Ищу спутники… выйдите на открытое место.";
-  native.startGps();
+  S.gpsTest = true; native.startGps();
 };
 
 window.__native = {
   onGps(lat, lon, speed, brg, acc) {
     S.gpsOn = true;
-    if (S.mode === "home") { $("testOut").textContent = `GPS работает: ${lat.toFixed(5)}, ${lon.toFixed(5)} (точность ${Math.round(acc)} м)`; renderChips(); native.stopGps(); return; }
+    if (S.gpsTest) { S.gpsTest = false; $("testOut").textContent = `GPS работает: ${lat.toFixed(5)}, ${lon.toFixed(5)} (точность ${Math.round(acc)} м)`; renderChips(); }
     handleFix({lat, lon, speed: speed < 0 ? null : speed, bearing: brg < 0 ? null : brg, acc: acc < 0 ? null : acc, _real: true});
   },
   onGpsState(on) { S.gpsOn = on; if (!on) $("testOut").textContent = "GPS выключен: включите геолокацию в настройках телефона."; renderChips(); },
@@ -1059,7 +1084,7 @@ $("corrList").addEventListener("click", e => {
   const c = corr.list().find(x => x.id === b.dataset.cdel); if (!c) return;
   c.deleted = true; c.updated = Date.now(); corr.upsert(c); renderCorrMarkers(); renderCorrHome();
 });
-$("btnSign").onclick = () => {
+$("btnSign").onclick = $("mSign").onclick = () => {
   const p = S.lastPos || (S.map ? {lat: S.map.getCenter().lat, lon: S.map.getCenter().lng} : null);
   if (p) openSignMenu(p.lat, p.lon);
 };
@@ -1192,5 +1217,6 @@ setupLongPress();
 renderRestrState();
 setTimeout(loadRestrFromDevice, 300);
 renderCorrHome();
-refreshRoutes(); renderChips(); setMuted(S.muted); show("home");
+refreshRoutes(); renderChips(); setMuted(S.muted); show("map");
+native.startGps();
 if (A) setTimeout(renderChips, 1500);  // голос успевает инициализироваться

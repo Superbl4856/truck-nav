@@ -55,8 +55,10 @@ h2{margin:22px 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.06e
 #alert.toll{background:var(--blue)}#alert.priv{background:#ff7a00;color:#2a1000}#alert.bad{background:var(--red)}#alert.dest{background:var(--amber);color:#2a1a00}
 #offroute{position:absolute;left:10px;right:10px;top:calc(max(10px,env(safe-area-inset-top)) + 122px);padding:4px 12px;font-size:14px;border-radius:10px;background:var(--amber);color:#2a1a00;font-weight:700}
 #said{position:absolute;left:76px;right:10px;bottom:118px;font-size:14px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
-#side{position:absolute;left:10px;bottom:120px;display:flex;flex-direction:column;gap:10px}
-button.round{width:56px;height:56px;border-radius:50%;padding:0;font-size:22px;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.4)}
+#side{position:absolute;left:10px;bottom:120px;display:flex;flex-direction:column;gap:8px}
+#mapbar{position:fixed;left:10px;bottom:max(16px,env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;gap:8px}
+#btnToMap{width:100%;margin-bottom:4px}
+button.round{width:54px;height:54px;min-height:54px;border-radius:50%;padding:0;font-size:22px;background:#10151a;color:#fff;border:1px solid #4a555f;box-shadow:0 2px 8px rgba(0,0,0,.4)}
 #bottom{position:absolute;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:14px}
 .stat{text-align:center}.stat.grow{flex:1;text-align:left}
 .stat div{font-size:26px;font-weight:800;line-height:1.1;white-space:nowrap}
