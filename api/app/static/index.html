@@ -7,11 +7,16 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 <style>
 :root{--bg:#eef1f2;--card:#fff;--fg:#17232a;--muted:#5a6b73;--line:#c9d3d7;--accent:#a4551f;--res:#17323d;--resfg:#f3f7f8;--warn:#8a5a00;--err:#a12b2b}
-@media (prefers-color-scheme:dark){:root{--bg:#10171a;--card:#1a2428;--fg:#e8eef0;--muted:#98aab1;--line:#34454c;--accent:#e39a62;--res:#21404c;--warn:#e0b050;--err:#ff8a8a}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10171a;--card:#1a2428;--fg:#e8eef0;--muted:#98aab1;--line:#34454c;--accent:#e39a62;--res:#21404c;--warn:#e0b050;--err:#ff8a8a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10171a;--card:#1a2428;--fg:#e8eef0;--muted:#98aab1;--line:#34454c;--accent:#e39a62;--res:#21404c;--warn:#e0b050;--err:#ff8a8a;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
-.app{display:grid;grid-template-columns:380px 1fr;min-height:100vh}
-aside{padding:16px;overflow-y:auto;max-height:100vh;display:flex;flex-direction:column;gap:12px}
+body{overflow:hidden}
+aside{position:fixed;z-index:2000;left:0;top:0;bottom:0;width:var(--side);background:var(--bg);box-shadow:2px 0 14px #0006;padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;transform:translateX(-105%);visibility:hidden;transition:transform .18s,visibility .18s}
+aside>*{flex:none}
+body.menu aside{transform:none;visibility:visible}
+:root{--side:min(390px,100vw)}
+.ahead{display:flex;align-items:center;justify-content:space-between}
 h1{font-size:20px;margin:0}
 .card{background:var(--card);border-radius:10px;padding:12px 14px}
 .card h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -25,7 +30,19 @@ button.sec{background:var(--line);color:var(--fg)}
 button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1}
-#map{min-height:60vh;height:100%}
+#map{position:fixed;inset:0}
+body.menu .leaflet-left{left:var(--side)}
+.fabs{display:flex;flex-direction:column;gap:8px}
+.fabs button,.leaflet-control-layers-toggle{width:48px;height:48px}
+.fabs button{display:flex;align-items:center;justify-content:center;padding:0;border-radius:12px;background:#fff;color:#222;font-size:22px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.fabs button.on{background:var(--accent);color:#fff}
+.fabs svg{width:24px;height:24px}
+#chip,#toast{position:fixed;z-index:1500;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100vw - 150px));border-radius:10px;padding:10px 14px;box-shadow:0 2px 10px #0006}
+#chip{bottom:26px;background:var(--res);color:var(--resfg);font-weight:700;width:max-content}
+#toast{top:12px;background:var(--card);color:var(--fg);font-size:14px}
+body.menu #chip,body.menu #toast{display:none}
+body.night .osm-tiles{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+body.night #map{background:#10171a}
 .res{background:var(--res);color:var(--resfg);border-radius:10px;padding:12px 14px}
 .res .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
 .res small{opacity:.75;display:block}
@@ -70,9 +87,10 @@ button.ib svg{width:18px;height:18px;display:block}
 .sg:hover{border-color:var(--accent)}
 .sg small{display:block;color:var(--muted)}
 .hint{font-size:13px;color:var(--muted)}
-@media (max-width:800px){.app{grid-template-columns:1fr}aside{max-height:none}#map{height:60vh}}
+@media (max-width:800px){body.menu .leaflet-left{display:none}}
 .leaflet-control-layers{border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
-.leaflet-control-layers-toggle{width:44px;height:44px;background-size:26px}
+.leaflet-control-layers{border:0;color:#222}
+.leaflet-control-layers-toggle{width:48px!important;height:48px!important;background-size:26px}
 .leaflet-control-layers-list{padding:8px 12px;font-size:15px}
 .leaflet-control-layers label{display:block;margin:6px 0}
 .leaflet-control-layers label > span{display:flex;align-items:center;gap:10px}
@@ -85,7 +103,7 @@ button.ib svg{width:18px;height:18px;display:block}
 <body>
 <div class="app">
 <aside>
-  <h1>Truck Nav</h1>
+  <div class="ahead"><h1>Truck Nav</h1><button id="menuClose" class="sec" type="button">✕ Закрыть</button></div>
   <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Любую точку, включая старт и финиш, можно перетащить за ⋮⋮ на другое место: маршрут пересчитается сразу. Промежуточные точки можно удалять крестиком. Маркеры на карте тоже можно двигать.</p>
 
   <div class="card">
@@ -158,6 +176,8 @@ button.ib svg{width:18px;height:18px;display:block}
   <div id="result"></div>
 </aside>
 <div id="map"></div>
+<button id="chip" type="button" hidden></button>
+<div id="toast" role="status" hidden></div>
 <div id="markDialog" hidden style="position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006">
  <h2 id="markTitle">Новая отметка</h2>
  <label>Тип<select id="markKind"><option value="deny">Нельзя проехать</option><option value="allow">Можно проехать</option><option value="watch">Контроль ITD</option></select></label>
@@ -193,12 +213,40 @@ function saveFields() {
   } catch (e) {}
 }
 
-const map = L.map("map").setView([52.0, 19.4], 6);
+const map = L.map("map", {zoomControl: false}).setView([52.0, 19.4], 6);
+L.control.zoom({position: "bottomright"}).addTo(map);
+// ---- боковое меню и кнопки слева: на карте настройки не видны ----
+const menuOpen = () => document.body.classList.contains("menu");
+function setMenu(open) {
+  document.body.classList.toggle("menu", open);
+  const b = $("fabMenu"); if (b) b.classList.toggle("on", open);
+}
+function fab(items) {
+  const c = L.control({position: "topleft"});
+  c.onAdd = () => {
+    const box = L.DomUtil.create("div", "fabs");
+    items.forEach(([id, label, html, run]) => {
+      const b = L.DomUtil.create("button", "", box);
+      b.type = "button"; b.id = id; b.title = label; b.setAttribute("aria-label", label); b.innerHTML = html; b.onclick = run;
+    });
+    L.DomEvent.disableClickPropagation(box);
+    return box;
+  };
+  c.addTo(map);
+}
+fab([["fabMenu", "Меню и настройки", "☰", () => setMenu(!menuOpen())]]);
+// при открытом меню маршрут не должен прятаться под ним
+const fitBounds0 = map.fitBounds.bind(map);
+map.fitBounds = (bounds, o) => {
+  const p = (o && o.padding) || [30, 30];
+  const side = menuOpen() && window.innerWidth > 800 ? document.querySelector("aside").offsetWidth : 0;
+  return fitBounds0(bounds, {paddingTopLeft: [p[0] + side + 60, p[1]], paddingBottomRight: p});
+};
 const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
 const esri = (p, max) => L.tileLayer(ESRI + p + "/MapServer/tile/{z}/{y}/{x}", {maxZoom: 19, maxNativeZoom: max,
   attribution: "Esri, Maxar, Earthstar Geographics"});
 const baseOSM = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "© участники OpenStreetMap"});
+  maxZoom: 19, className: "osm-tiles", attribution: "© участники OpenStreetMap"});
 const baseSat = esri("World_Imagery", 19);
 const baseHybrid = L.layerGroup([esri("World_Imagery", 19), esri("Reference/World_Transportation", 17),
   esri("Reference/World_Boundaries_and_Places", 17)]);
@@ -330,7 +378,51 @@ const osm = (function () {
   };
 })();
 const restrLayer = L.layerGroup();
-const layersCtl = L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: true}).addTo(map);
+const layersCtl = L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topleft", collapsed: true}).addTo(map);
+let meDot = null;
+function showMe() {
+  if (!navigator.geolocation) { setMsg("Браузер не умеет определять местоположение.", "err"); return; }
+  setMsg("Определяю местоположение…");
+  navigator.geolocation.getCurrentPosition(p => {
+    setMsg("");
+    const ll = [p.coords.latitude, p.coords.longitude];
+    if (meDot) meDot.setLatLng(ll); else meDot = L.circleMarker(ll, {radius: 9, color: "#fff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1, interactive: false}).addTo(map);
+    map.setView(ll, Math.max(map.getZoom(), 15));
+  }, () => setMsg("Не удалось определить место. Разрешите доступ к местоположению в браузере.", "err"),
+  {enableHighAccuracy: true, timeout: 15000});
+}
+function setNight(on, keep) {
+  document.documentElement.dataset.theme = on ? "dark" : "light";
+  document.body.classList.toggle("night", on);
+  $("fabNight").textContent = on ? "☀️" : "🌙";
+  if (keep) try { localStorage.setItem("trucknav_night", on ? "1" : "0"); } catch (e) {}
+}
+fab([
+  ["fabNight", "День / ночь", "🌙", () => setNight(!document.body.classList.contains("night"), true)],
+  ["fabMe", "Где я", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>', showMe],
+  ["fabMark", "Поставить отметку", "📍", () => { setMenu(false); $("markMode").click(); }],
+  ["fabRoute", "Маршрут", '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 21l8-4 8 4z"/></svg>', () => { setMenu(true); document.querySelector("aside").scrollTop = 0; $("to").focus({preventScroll: true}); }]
+]);
+{
+  let night = matchMedia("(prefers-color-scheme: dark)").matches;
+  try { const v = localStorage.getItem("trucknav_night"); if (v !== null) night = v === "1"; } catch (e) {}
+  setNight(night);
+}
+$("menuClose").onclick = () => setMenu(false);
+// меню закрыто: сообщения и итог маршрута показываем поверх карты
+let toastTimer;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text; $("toast").hidden = !text;
+  if (text) toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6000);
+}
+["msg", "markMsg"].forEach(id => new MutationObserver(() => toast($(id).textContent.trim())).observe($(id), {childList: true, characterData: true, subtree: true}));
+new MutationObserver(() => {
+  const big = $("result").querySelectorAll(".res .big");
+  $("chip").hidden = !big.length;
+  if (big.length) $("chip").textContent = big[0].textContent + (big[1] ? " · e-TOLL " + big[1].textContent : "") + " — подробнее";
+}).observe($("result"), {childList: true, subtree: true});
+$("chip").onclick = () => { setMenu(true); $("result").scrollIntoView({block: "start"}); };
 document.querySelector(".leaflet-control-layers-toggle").addEventListener("click", () => layersCtl.expand());
 async function loadRestr() {
   if (!map.hasLayer(restrLayer)) return;
@@ -916,7 +1008,7 @@ async function savePlaceAt(lat,lon,defaultName) {
  if(!r.ok){alert(await errorText(r));return;}await loadPlaces();
 }
 map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"));
-document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!(markMode||markDraft||placePickMode))return;markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(!(markMode||markDraft||placePickMode)){setMenu(false);return;}markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
 
 // ---------- Отметки водителя: существующий API и формат Android ----------
 function markText(c){if(c.kind==="hide")return "Убран знак: "+osm.title(c.label);if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
