@@ -16,7 +16,16 @@ aside{position:fixed;z-index:2000;left:0;top:0;bottom:0;width:var(--side);backgr
 aside>*{flex:none}
 body.menu aside{transform:none;visibility:visible}
 :root{--side:min(390px,100vw)}
-.ahead{display:flex;align-items:center;justify-content:space-between}
+.ahead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ahead h1{flex:1;min-width:0}
+.page{display:flex;flex-direction:column;gap:12px}
+.page[hidden],.mlist[hidden],#saveBox[hidden]{display:none}
+.mlist{gap:0;background:var(--card);border-radius:10px;overflow:hidden}
+.mlist button{display:flex;align-items:center;gap:14px;background:transparent;color:var(--fg);border-radius:0;border-bottom:1px solid var(--line);padding:16px 14px;text-align:left;font-size:16px}
+.mlist button:last-child{border-bottom:0}
+.mlist button:hover{background:var(--bg)}
+.mlist button span{font-size:20px;width:26px;text-align:center}
+.mlist button b{margin-left:auto;color:var(--muted)}
 h1{font-size:20px;margin:0}
 .card{background:var(--card);border-radius:10px;padding:12px 14px}
 .card h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -103,9 +112,17 @@ button.ib svg{width:18px;height:18px;display:block}
 <body>
 <div class="app">
 <aside>
-  <div class="ahead"><h1>Truck Nav</h1><button id="menuClose" class="sec" type="button">✕ Закрыть</button></div>
-  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Любую точку, включая старт и финиш, можно перетащить за ⋮⋮ на другое место: маршрут пересчитается сразу. Промежуточные точки можно удалять крестиком. Маркеры на карте тоже можно двигать.</p>
-
+  <div class="ahead"><button id="menuBack" class="sec" type="button" hidden>‹ Назад</button><h1 id="pageTitle">Truck Nav</h1><button id="menuClose" class="sec" type="button" title="Закрыть меню" aria-label="Закрыть меню">✕</button></div>
+  <div id="msg"></div>
+  <nav class="page mlist" data-page="home" data-title="Truck Nav">
+    <button type="button" data-go="route"><span>🧭</span>Маршрут<b>›</b></button>
+    <button type="button" data-go="places"><span>⭐</span>Мои места<b>›</b></button>
+    <button type="button" data-go="saved"><span>🗂</span>Сохранённые маршруты<b>›</b></button>
+    <button type="button" data-go="marks"><span>📍</span>Мои отметки<b>›</b></button>
+    <button type="button" data-go="truck"><span>🚚</span>Грузовик и e-TOLL<b>›</b></button>
+    <button type="button" data-go="help"><span>❔</span>Как пользоваться<b>›</b></button>
+  </nav>
+  <section class="page" data-page="route" data-title="Маршрут" hidden>
   <div class="card">
     <h2>Маршрут</h2>
     <div class="ep">
@@ -120,7 +137,19 @@ button.ib svg{width:18px;height:18px;display:block}
     <div id="sugg"></div>
     <div id="viaInfo" class="hint"></div>
   </div>
-
+  <div class="row">
+    <button id="build">Построить маршрут</button>
+    <button id="undo" class="sec">Убрать точку</button>
+    <button id="clear" class="sec">Очистить</button>
+    <button id="saveOpen" class="sec" type="button" aria-expanded="false">Сохранить маршрут ▾</button>
+  </div>
+  <div class="card" id="saveBox" hidden>
+    <label>Название<input id="saveName" type="text" maxlength="80" placeholder="например, Гдыня → Познань"></label>
+    <div class="row" style="margin-top:8px"><button id="save">Сохранить</button></div>
+  </div>
+  <div id="result"></div>
+  </section>
+  <section class="page" data-page="places" data-title="Мои места" hidden>
   <div class="card" id="placesCard">
     <h2>Мои места</h2>
     <input id="placeSearch" type="text" placeholder="Поиск по названию">
@@ -128,14 +157,19 @@ button.ib svg{width:18px;height:18px;display:block}
     <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button></div>
     <div class="hint">Также можно сохранить любую точку маршрута через её маркер на карте.</div>
   </div>
-
+  </section>
+  <section class="page" data-page="saved" data-title="Сохранённые маршруты" hidden>
+  <div class="card"><div id="saved"></div></div>
+  </section>
+  <section class="page" data-page="marks" data-title="Мои отметки" hidden>
   <div class="card">
     <h2>Мои отметки</h2>
     <div class="row"><button id="markMode" class="sec" type="button">Поставить отметку</button><button id="reloadMarks" class="sec" type="button">Обновить</button></div>
     <div id="markList" style="margin-top:8px"></div>
     <div id="markMsg" class="hint"></div>
   </div>
-
+  </section>
+  <section class="page" data-page="truck" data-title="Грузовик и e-TOLL" hidden>
   <div class="card">
     <h2>Фактические параметры рейса</h2>
     <div class="grid">
@@ -158,22 +192,10 @@ button.ib svg{width:18px;height:18px;display:block}
       <label class="chk"><input id="zero_emission" type="checkbox">Нулевые выбросы</label>
     </div>
   </div>
-
-  <div class="row">
-    <button id="build">Построить маршрут</button>
-    <button id="undo" class="sec">Убрать точку</button>
-    <button id="clear" class="sec">Очистить</button>
-    <button id="save" class="sec">Сохранить маршрут</button>
-  </div>
-
-  <div class="card">
-    <h2>Сохранённые маршруты</h2>
-    <label>Название нового<input id="saveName" type="text" maxlength="80" placeholder="например, Гдыня → Познань"></label>
-    <div id="saved" style="margin-top:8px"></div>
-  </div>
-
-  <div id="msg"></div>
-  <div id="result"></div>
+  </section>
+  <section class="page" data-page="help" data-title="Как пользоваться" hidden>
+  <p class="hint" style="margin:0">Введите адрес или щёлкайте по карте: первая точка — старт, последняя — финиш, между ними — промежуточные. Точки подписаны буквами A, B, C… по порядку: каждая новая точка становится последней (финишем), а прежние остаются промежуточными. Любую точку, включая старт и финиш, можно перетащить за ⋮⋮ на другое место: маршрут пересчитается сразу. Промежуточные точки можно удалять крестиком. Маркеры на карте тоже можно двигать.</p>
+  </section>
 </aside>
 <div id="map"></div>
 <button id="chip" type="button" hidden></button>
@@ -217,7 +239,17 @@ const map = L.map("map", {zoomControl: false}).setView([52.0, 19.4], 6);
 L.control.zoom({position: "bottomright"}).addTo(map);
 // ---- боковое меню и кнопки слева: на карте настройки не видны ----
 const menuOpen = () => document.body.classList.contains("menu");
-function setMenu(open) {
+function showPage(name) {
+  document.querySelectorAll("aside .page").forEach(p => p.hidden = p.dataset.page !== name);
+  $("pageTitle").textContent = document.querySelector('aside .page[data-page="' + name + '"]').dataset.title;
+  $("menuBack").hidden = name === "home";
+  document.querySelector("aside").scrollTop = 0;
+  // высоту «трёх строк» можно измерить только у видимого списка
+  if (name === "places") showThree($("placesList"));
+  if (name === "marks") showThree($("markList"));
+}
+function setMenu(open, page) {
+  if (open) showPage(page || "home");
   document.body.classList.toggle("menu", open);
   const b = $("fabMenu"); if (b) b.classList.toggle("on", open);
 }
@@ -235,6 +267,16 @@ function fab(items) {
   c.addTo(map);
 }
 fab([["fabMenu", "Меню и настройки", "☰", () => setMenu(!menuOpen())]]);
+$("menuBack").onclick = () => showPage("home");
+document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => showPage(b.dataset.go));
+$("saveOpen").onclick = () => {
+  const open = $("saveBox").hidden; $("saveBox").hidden = !open; $("saveOpen").setAttribute("aria-expanded", open);
+  if (open) $("saveName").focus();
+};
+// выбрали место или открыли сохранённый маршрут — показываем страницу маршрута
+document.querySelector("aside").addEventListener("click", e => {
+  if (e.target.closest('[data-action="from"],[data-action="to"],[data-action="via"],[data-open]')) showPage("route");
+});
 // при открытом меню маршрут не должен прятаться под ним
 const fitBounds0 = map.fitBounds.bind(map);
 map.fitBounds = (bounds, o) => {
@@ -401,7 +443,7 @@ fab([
   ["fabNight", "День / ночь", "🌙", () => setNight(!document.body.classList.contains("night"), true)],
   ["fabMe", "Где я", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>', showMe],
   ["fabMark", "Поставить отметку", "📍", () => { setMenu(false); $("markMode").click(); }],
-  ["fabRoute", "Маршрут", '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 21l8-4 8 4z"/></svg>', () => { setMenu(true); document.querySelector("aside").scrollTop = 0; $("to").focus({preventScroll: true}); }]
+  ["fabRoute", "Маршрут", '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 21l8-4 8 4z"/></svg>', () => { setMenu(true, "route"); $("to").focus({preventScroll: true}); }]
 ]);
 {
   let night = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -422,7 +464,7 @@ new MutationObserver(() => {
   $("chip").hidden = !big.length;
   if (big.length) $("chip").textContent = big[0].textContent + (big[1] ? " · e-TOLL " + big[1].textContent : "") + " — подробнее";
 }).observe($("result"), {childList: true, subtree: true});
-$("chip").onclick = () => { setMenu(true); $("result").scrollIntoView({block: "start"}); };
+$("chip").onclick = () => { setMenu(true, "route"); $("result").scrollIntoView({block: "start"}); };
 document.querySelector(".leaflet-control-layers-toggle").addEventListener("click", () => layersCtl.expand());
 async function loadRestr() {
   if (!map.hasLayer(restrLayer)) return;
