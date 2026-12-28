@@ -59,7 +59,7 @@ const clean = t => String(t || "").replace(/\s+/g, " ").replace(/\s+([.,])/g, "$
 // ---------- состояние ----------
 const S = {
   remote: [],
-  map: null, hasTiles: false, night: ls("night") === "1", layer: ls("layer") || "map", headUp: true, follow: true, muted: ls("muted") === "1",
+  map: null, hasTiles: false, night: ls("night") === "1", layer: ls("layer") || "map", showRestr: ls("showRestr") !== "0", showEtoll: ls("showEtoll") === "1", headUp: true, follow: true, muted: ls("muted") === "1",
   route: null, geo: null, nav: null, mode: "home", gpsOn: null, markers: [], me: null, lastHeading: 0,
   lastSaid: "", lastFix: null, cbs: {}, cbId: 1, watchId: null
 };
@@ -266,6 +266,7 @@ function initMap() {
     S.map.on("style.load", addRestrLayers);
     S.map.on("style.load", addCorrLayers);
     S.map.on("style.load", addRouteLayers);
+    S.map.on("style.load", addEtollLayer);
     S.map.on("styledata", () => { if (S.restr && S.map.isStyleLoaded() && !S.map.getSource("rdb")) addRestrLayers(); });
     S.map.on("styledata", () => { if (S.geo && S.map.isStyleLoaded() && !S.map.getSource("route")) addRouteLayers(); });
     S.map.on("moveend", signs.draw);
@@ -361,6 +362,7 @@ function show(mode) {
 function applyStyle() { if (S.map) S.map.setStyle(makeStyle(S.hasTiles, S.night, S.layer), {diff: false}); }
 function showLayers() {
   document.querySelectorAll("#layerMenu [data-l]").forEach(b => b.classList.toggle("on", b.dataset.l === S.layer));
+  $("lyRestr").checked = S.showRestr; $("lyEtoll").checked = S.showEtoll;
   $("layerMenu").hidden = false;
 }
 window.__back = function () {
@@ -916,13 +918,46 @@ function addRestrLayers() {
   const col = ["match", ["get", "kind"], "forbidden", "#e5484d", "#f08a24"];
   const before = m.getLayer("route-casing") ? "route-casing" : undefined;
   m.addLayer({id: "rdb-line", type: "line", source: "rdb", minzoom: 8, filter: ["==", ["geometry-type"], "LineString"],
-    layout: {"line-cap": "round", "line-join": "round"},
+    layout: {"line-cap": "round", "line-join": "round", visibility: S.showRestr ? "visible" : "none"},
     paint: {"line-color": col, "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 12, 4, 17, 9]}}, before);
 }
 function setRestrSigns() {
   signs.set("restr", !S.restr ? [] : S.restr.features.filter(f => f.geometry.type === "Point").map(f => Object.assign(
-    {lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]}, signs.parse(f.properties.label))));
+    {lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]}, signs.parse(f.properties.label)))
+    .filter(it => S.showRestr || it.type === "itd" || it.type === "scale"));
 }
+// ---------- дороги e-TOLL (та же сеть, по которой считается стоимость) ----------
+let etollData = null, etollLoading = false;
+function addEtollLayer() {
+  const m = S.map; if (!m || !S.showEtoll) return;
+  if (!etollData) {
+    if (etollLoading) return;
+    etollLoading = true;
+    fetch("etoll.json").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
+      etollData = {type: "FeatureCollection", features: list.map(s => ({type: "Feature", properties: {cat: s.cat},
+        geometry: {type: "MultiLineString", coordinates: s.lines.map(l => l.map(p => [p[1], p[0]]))}}))};
+      etollLoading = false;
+      if (S.map.isStyleLoaded()) addEtollLayer(); else S.map.once("idle", addEtollLayer);
+    }).catch(() => { etollLoading = false; showHomeMsg("Не удалось открыть дороги e-TOLL.", true); });
+    return;
+  }
+  if (!m.getSource("etoll")) m.addSource("etoll", {type: "geojson", data: etollData});
+  if (m.getLayer("etoll-line")) { m.setLayoutProperty("etoll-line", "visibility", "visible"); return; }
+  const before = ["rdb-line", "cseg-line", "cseg-dash", "route-casing"].find(id => m.getLayer(id));   // под запретами и маршрутом
+  m.addLayer({id: "etoll-line", type: "line", source: "etoll", layout: {"line-cap": "round", "line-join": "round"},
+    paint: {"line-color": ["match", ["get", "cat"], "A", "#7b2ff7", "S", "#e6007e", "#00838f"], "line-opacity": 0.9,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 12, 4, 17, 9]}}, before);
+}
+function applyLayers() {
+  const m = S.map; if (!m) return;
+  if (m.getLayer("rdb-line")) m.setLayoutProperty("rdb-line", "visibility", S.showRestr ? "visible" : "none");
+  setRestrSigns();
+  if (S.showEtoll) addEtollLayer();
+  else if (m.getLayer("etoll-line")) m.setLayoutProperty("etoll-line", "visibility", "none");
+}
+$("lyRestr").onchange = e => { S.showRestr = e.target.checked; ls("showRestr", S.showRestr ? "1" : "0"); applyLayers(); };
+$("lyEtoll").onchange = e => { S.showEtoll = e.target.checked; ls("showEtoll", S.showEtoll ? "1" : "0"); applyLayers(); };
+
 function loadRestrFromDevice() {
   if (!restrFileSize()) return;
   fetch("/files/restrictions.json").then(r => r.ok ? r.json() : Promise.reject()).then(g => {

@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", ".github/workflows/android.yml", "api/app/etoll_net.json.gz", "api/app/etoll_net.py", "scripts/build_phone_etoll.py"]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: e-TOLL sections for the phone map
+        run: python3 scripts/build_phone_etoll.py
       - name: Build
         working-directory: android
         run: gradle assembleDebug --no-daemon

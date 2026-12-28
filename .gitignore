@@ -13,3 +13,4 @@ android/app/build/
 data/restricted_geo.json
 data/weigh.json
 route_results/
+android/app/src/main/assets/www/etoll.json
