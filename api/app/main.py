@@ -92,6 +92,7 @@ def fmt_maneuver(m: dict) -> dict:
     return {"instruction": m.get("instruction"), "type": m.get("type"),
             "length_km": m.get("length"), "time_s": m.get("time"),
             "street_names": m.get("street_names", []),
+            "roundabout_exit_count": m.get("roundabout_exit_count"),
             "begin_shape_index": m.get("begin_shape_index"),
             "verbal_alert": m.get("verbal_transition_alert_instruction"),
             "verbal_pre": m.get("verbal_pre_transition_instruction"),

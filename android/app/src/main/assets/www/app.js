@@ -152,19 +152,21 @@ function pointAt(r, s) {
   return {lat: a[0] + (b[0] - a[0]) * t, lon: a[1] + (b[1] - a[1]) * t, bearing: bearing(a, b)};
 }
 function prepare(doc) {
-  const pts = [], mans = [];
+  const pts = [], mans = [], stops = [];
   (doc.legs || []).forEach(leg => {
     const c = decode6(leg.shape || ""); if (!c.length) return;
     const skip = pts.length && hav(pts[pts.length - 1], c[0]) < 3 ? 1 : 0;
     const base = pts.length - skip;
     (leg.maneuvers || []).forEach(m => { if (m.begin_shape_index != null) mans.push(Object.assign({}, m, {gi: base + m.begin_shape_index})); });
     for (let k = skip; k < c.length; k++) pts.push(c[k]);
+    stops.push(c[c.length - 1]);
   });
+  stops.pop();   // последняя — это финиш
   if (pts.length < 2) throw new Error("В маршруте нет линии");
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
   mans.forEach(m => { m.s = cum[Math.min(m.gi, pts.length - 1)]; });
-  const r = {doc, name: doc.name || "Маршрут", pts, cum, total: cum[cum.length - 1], mans,
+  const r = {doc, name: doc.name || "Маршрут", pts, stops, cum, total: cum[cum.length - 1], mans,
     km: doc.distance_km, min: doc.duration_min, tollTotal: doc.toll ? doc.toll.total : 0,
     warnings: doc.warnings || [], tolls: [], restr: []};
   const zone = (sec, kind) => {
@@ -281,44 +283,77 @@ function buildGeo(r) {
   r.tolls.forEach(z => { dots.push(z.coords[0], z.coords[z.coords.length - 1]); });
   return {
     route: {type: "Feature", geometry: {type: "LineString", coordinates: ll(r.pts)}},
-    done: emptyLine(), off: emptyLine(), tolldone: {type: "FeatureCollection", features: []},
+    done: emptyLine(), off: emptyLine(), tolldone: {type: "FeatureCollection", features: []}, privdone: {type: "FeatureCollection", features: []},
     toll: {type: "FeatureCollection", features: r.tolls.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     priv: {type: "FeatureCollection", features: r.privs.map(z => ({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     restr: {type: "FeatureCollection", features: r.restr.map(z => ({type: "Feature", properties: {kind: z.kind}, geometry: {type: "LineString", coordinates: ll(z.coords)}}))},
     dots: {type: "FeatureCollection", features: dots.map(p => ({type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [p[1], p[0]]}}))}
   };
 }
+function chevronImage() {   // стрелка «›», смотрит по ходу линии
+  const N = 28, c = document.createElement("canvas"); c.width = c.height = N;
+  const g = c.getContext("2d"); g.lineCap = "round"; g.lineJoin = "round";
+  [["#0009", 8], ["#fff", 4.5]].forEach(([col, w]) => {
+    g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(10, 7); g.lineTo(18, 14); g.lineTo(10, 21); g.stroke();
+  });
+  return g.getImageData(0, 0, N, N);
+}
+const routeBottom = m => ["route-done", "route-casing"].find(id => m.getLayer(id));
 function addRouteLayers() {
   const m = S.map; if (!m || !S.geo) return;
   Object.keys(S.geo).forEach(id => { if (!m.getSource(id)) m.addSource(id, {type: "geojson", data: S.geo[id]}); });
   const line = (id, src, paint) => { if (!m.getLayer(id)) m.addLayer({id, type: "line", source: src, layout: {"line-cap": "round", "line-join": "round"}, paint}); };
-  line("route-casing", "route", {"line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 16]});
-  line("route-line", "route", {"line-color": "#1f9d55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
-  line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
-  line("route-priv", "priv", {"line-color": "#ff7a00", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
-  line("route-done", "done", {"line-color": "#9aa8a0", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 12, 7, 17, 11]});
-  line("route-tolldone", "tolldone", {"line-color": "#7ea6dc", "line-opacity": 0.85, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 9, 17, 13]});
-  line("route-restr", "restr", {"line-color": ["match", ["get", "kind"], "bad", "#e5484d", "#f5a524"],
-    "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 11, 17, 15]});
+  // пройденное: тусклый след без краёв и стрелок (лежит под тем, что ещё впереди)
+  const W = (k, add) => ["interpolate", ["linear"], ["zoom"], 5, 3 * k + add, 12, 8 * k + add, 17, 16 * k + add];
+  line("route-done", "done", {"line-color": "#1f9d55", "line-opacity": 0.35, "line-width": W(1, 0)});
+  line("route-tolldone", "tolldone", {"line-color": "#0a84ff", "line-opacity": 0.35, "line-width": W(1, 0)});
+  line("route-privdone", "privdone", {"line-color": "#ff7a00", "line-opacity": 0.35, "line-width": W(1, 0)});
+  // впереди: тонкие красные края, внутри свой цвет и стрелки по направлению
+  line("route-casing", "route", {"line-color": "#e5262b", "line-width": W(1, 4)});
+  line("route-line", "route", {"line-color": "#1f9d55", "line-width": W(1, 0)});
+  line("route-toll", "toll", {"line-color": "#0a84ff", "line-width": W(1, 0)});
+  line("route-priv", "priv", {"line-color": "#ff7a00", "line-width": W(1, 0)});
+  line("route-restr", "restr", {"line-color": ["match", ["get", "kind"], "bad", "#e5484d", "#f5a524"], "line-width": W(1, 0)});
+  if (!m.hasImage("chev")) m.addImage("chev", chevronImage(), {pixelRatio: 2});
+  if (!m.getLayer("route-arrows")) m.addLayer({id: "route-arrows", type: "symbol", source: "route",
+    layout: {"symbol-placement": "line", "symbol-spacing": 34, "icon-image": "chev", "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true, "icon-ignore-placement": true, "icon-size": ["interpolate", ["linear"], ["zoom"], 5, 0.4, 12, 0.75, 17, 1.25]}});
   line("route-off", "off", {"line-color": "#f5a524", "line-width": 4, "line-dasharray": [2, 2]});
   if (!m.getLayer("route-dots")) m.addLayer({id: "route-dots", type: "circle", source: "dots",
     paint: {"circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#0a84ff", "circle-stroke-width": 3}});
 }
-function tollDoneGeo(r, s) {
-  const feats = [];
-  r.tolls.forEach(z => {
-    if (z.s0 >= s) return;
-    let c = z.coords;
-    if (z.s1 > s) {
-      const keep = [c[0]]; let acc = 0, total = 0;
-      for (let i = 1; i < c.length; i++) total += hav(c[i - 1], c[i]);
-      const target = total * Math.max(0, Math.min(1, (s - z.s0) / Math.max(1, z.s1 - z.s0)));
-      for (let i = 1; i < c.length; i++) { acc += hav(c[i - 1], c[i]); if (acc > target) break; keep.push(c[i]); }
-      c = keep;
+// разрезать линию на пройденную и оставшуюся часть (доля от 0 до 1)
+function cutLine(c, part) {
+  if (part <= 0) return [[], c];
+  if (part >= 1) return [c, []];
+  let total = 0; for (let i = 1; i < c.length; i++) total += hav(c[i - 1], c[i]);
+  let left = total * part;
+  for (let i = 1; i < c.length; i++) {
+    const d = hav(c[i - 1], c[i]);
+    if (d >= left) {
+      const t = d > 0 ? left / d : 0, p = [c[i - 1][0] + (c[i][0] - c[i - 1][0]) * t, c[i - 1][1] + (c[i][1] - c[i - 1][1]) * t];
+      return [c.slice(0, i).concat([p]), [p].concat(c.slice(i))];
     }
-    if (c.length > 1) feats.push({type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: c.map(p => [p[1], p[0]])}});
+    left -= d;
+  }
+  return [c, []];
+}
+const lineFeature = (c, props) => ({type: "Feature", properties: props || {}, geometry: {type: "LineString", coordinates: c.length > 1 ? c.map(p => [p[1], p[0]]) : []}});
+const lines = list => ({type: "FeatureCollection", features: list});
+function updateProgress(r, s, i) {
+  const at = pointAt(r, s), here = [at.lat, at.lon];
+  const data = {done: lineFeature(r.pts.slice(0, i + 1).concat([here])), route: lineFeature([here].concat(r.pts.slice(i + 1)))};
+  [["toll", r.tolls, "tolldone"], ["priv", r.privs, "privdone"], ["restr", r.restr, null]].forEach(([id, zones, doneId]) => {
+    const ahead = [], done = [];
+    zones.forEach(z => {
+      const [a, b] = cutLine(z.coords, (s - z.s0) / Math.max(1, z.s1 - z.s0));
+      const props = id === "restr" ? {kind: z.kind} : {};
+      if (a.length > 1) done.push(lineFeature(a, props));
+      if (b.length > 1) ahead.push(lineFeature(b, props));
+    });
+    data[id] = lines(ahead); if (doneId) data[doneId] = lines(done);
   });
-  return {type: "FeatureCollection", features: feats};
+  Object.keys(data).forEach(id => { S.geo[id] = data[id]; setGeo(id, data[id]); });
 }
 function setGeo(id, data) { const s = S.map && S.map.getSource(id); if (s) s.setData(data); }
 function clearMarkers() { S.markers.forEach(m => m.remove()); S.markers = []; signs.set("route", []); }
@@ -331,7 +366,9 @@ function showRoute(r) {
   if (S.map.getSource("route")) Object.keys(S.geo).forEach(id => setGeo(id, S.geo[id])); else if (S.map.isStyleLoaded()) addRouteLayers();
   const a = r.pts[0], b = r.pts[r.pts.length - 1];
   addMarker(pinEl("A", "#1f9d55"), [a[1], a[0]]);
-  addMarker(pinEl("B", "#b4532a"), [b[1], b[0]]);
+  const letter = i => String.fromCharCode(65 + i % 26);
+  r.stops.forEach((p, i) => addMarker(pinEl(letter(i + 1), "#6b7785"), [p[1], p[0]]));
+  addMarker(pinEl(letter(r.stops.length + 1), "#b4532a"), [b[1], b[0]]);
   signs.set("route", r.restr.map(z => Object.assign({lat: z.coords[0][0], lon: z.coords[0][1]},
     signs.parse(z.sign === "dest" ? "dest" : z.sign))));
 }
@@ -438,7 +475,7 @@ function openRoute(id) {
 function closePreview() {
   show("home");
   clearMarkers(); S.route = null; S.geo = null;
-  if (S.map) ["route", "done", "toll", "priv", "tolldone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "priv" || id === "tolldone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
+  if (S.map) ["route", "done", "toll", "priv", "tolldone", "privdone", "restr", "dots", "off"].forEach(id => setGeo(id, id === "toll" || id === "priv" || id === "tolldone" || id === "privdone" || id === "restr" || id === "dots" ? {type: "FeatureCollection", features: []} : emptyLine()));
 }
 $("pvClose").onclick = closePreview;
 $("pvGo").onclick = () => startNav(false);
@@ -456,9 +493,45 @@ function setMuted(v) { S.muted = v; ls("muted", v ? "1" : "0"); $("btnMute").tex
 const TURN_ANGLE = {9: 45, 10: 90, 11: 135, 12: 180, 13: -180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 25, 24: -25, 37: 20, 38: -20};
 function turnSvg(type) {
   if (type === 4 || type === 5 || type === 6) return '<svg viewBox="0 0 48 48"><path d="M12 6h4v38h-4zM18 8h22l-6 8 6 8H18z"/></svg>';
-  if (type === 26 || type === 27) return '<svg viewBox="0 0 48 48"><path d="M24 8a14 14 0 1 0 14 14h-5a9 9 0 1 1-9-9v5l9-8-9-8z"/></svg>';
-  const a = TURN_ANGLE[type] || 0;
-  return `<svg viewBox="0 0 48 48"><g transform="rotate(${a} 24 24)"><path d="M24 4 L38 22 H29 V44 H19 V22 H10 Z"/></g></svg>`;
+  if (type === 26 || type === 27) return roundaboutSvg(0, null);
+  const path = d => '<path d="' + d + '" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/>';
+  if (type === 12 || type === 13) {   // разворот
+    const g = '<svg viewBox="0 0 48 48">' + path("M33 45 V18 a10 10 0 0 0 -20 0 V28") + '<path d="M4 26 H22 L13 40 Z"/></svg>';
+    return type === 12 ? g.replace('<svg viewBox="0 0 48 48">', '<svg viewBox="0 0 48 48" style="transform:scaleX(-1)">') : g;
+  }
+  const a = TURN_ANGLE[type] || 0, q = a * Math.PI / 180, x = 24 + 12 * Math.sin(q), y = 25 - 12 * Math.cos(q);
+  return '<svg viewBox="0 0 48 48">' + path("M24 46 V25 L" + x.toFixed(1) + " " + y.toFixed(1)) +
+    '<path transform="translate(' + x.toFixed(1) + " " + y.toFixed(1) + ") rotate(" + a + ')" d="M-10 1 L0 -12 L10 1 Z"/></svg>';
+}
+// кольцо: въезд снизу, стрелка в сторону нужного съезда, в середине номер съезда
+function roundaboutSvg(angle, exit) {
+  const q = angle * Math.PI / 180, at = r => (24 + r * Math.sin(q)).toFixed(1) + " " + (23 - r * Math.cos(q)).toFixed(1);
+  return '<svg viewBox="0 0 48 48"><circle cx="24" cy="23" r="10" fill="none" stroke="#fff" stroke-width="5"/>' +
+    '<path d="M24 47 V33 M' + at(11) + " L" + at(17) + '" fill="none" stroke="#fff" stroke-width="6"/>' +
+    '<path transform="translate(' + at(16) + ") rotate(" + angle + ')" d="M-8 1 L0 -9 L8 1 Z"/>' +
+    (exit ? '<text x="24" y="28" text-anchor="middle" font-size="14" font-weight="800" fill="#fff">' + exit + "</text>" : "") + "</svg>";
+}
+function exitNumber(m) {
+  if (m.roundabout_exit_count) return m.roundabout_exit_count;
+  const t = String(m.instruction || "").toLowerCase(), d = t.match(/([0-9]+)(-?(й|ый|ий|ом|м))? *съезд/);
+  if (d) return +d[1];
+  const i = ["перв", "втор", "трет", "четв", "пят", "шест", "седьм", "восьм"].findIndex(w => new RegExp(w + "[а-яё]* +съезд").test(t));
+  return i < 0 ? null : i + 1;
+}
+function manIcon(r, i) {
+  const m = r.mans[i];
+  if (m.type !== 26) return turnSvg(m.type);
+  const out = r.mans.slice(i + 1).find(x => x.type === 27);
+  const brg = (a, b) => bearing([pointAt(r, a).lat, pointAt(r, a).lon], [pointAt(r, b).lat, pointAt(r, b).lon]);
+  const angle = out ? Math.round(brg(out.s + 10, out.s + 50) - brg(Math.max(0, m.s - 50), Math.max(0, m.s - 10))) : 0;
+  return roundaboutSvg(angle, exitNumber(m));
+}
+// следующий манёвр после i: «съезд с кольца» отдельно не показываем, он уже в значке кольца
+function manAfter(r, i) {
+  let k = i + 1;
+  if (r.mans[i] && r.mans[i].type === 26 && r.mans[k] && r.mans[k].type === 27) k++;
+  while (r.mans[k] && [1, 2, 3].includes(r.mans[k].type)) k++;
+  return r.mans[k] ? k : -1;
 }
 
 // ---------- навигация ----------
@@ -466,7 +539,7 @@ function startNav(demo) {
   const r = S.route; if (!r) return;
   S.nav = {route: r, mi: 0, idx: 0, s: 0, said: new Set(), off: false, offN: 0, offSaid: 0, demo, x: 1, timer: null, simS: 0, speed: 0, zoneIn: new Set()};
   S.follow = true; S.headUp = true; $("btnNorth").textContent = "⬆"; $("btnRecenter").hidden = true;
-  $("demobar").hidden = !demo; $("offroute").hidden = true; $("alert").hidden = true;
+  $("demobar").hidden = !demo; $("mp").hidden = true; $("offroute").hidden = true; $("alert").hidden = true;
   setMuted(S.muted);
   show("nav");
   const first = r.mans.find(m => [1, 2, 3].includes(m.type));
@@ -490,7 +563,7 @@ function stopNav() {
   S.nav = null;
   if (A) A.stopSpeak();
   $("confirm").hidden = true;
-  setGeo("done", emptyLine()); setGeo("off", emptyLine()); setGeo("tolldone", {type: "FeatureCollection", features: []});
+  if (S.route) { S.geo = buildGeo(S.route); Object.keys(S.geo).forEach(id => setGeo(id, S.geo[id])); }
   if (S.map) S.map.easeTo({bearing: 0, pitch: 0, padding: {top: 0, bottom: 0, left: 0, right: 0}, duration: 400});
   if (S.route) { show("preview"); fitRoute(S.route); } else show("home");
 }
@@ -547,11 +620,7 @@ function navUpdate(f) {
   S.lastPos = pos;
   placeMe(pos.lat, pos.lon, S.lastHeading);
 
-  // пройденная часть
-  const done = r.pts.slice(0, n.idx + 1).map(q => [q[1], q[0]]);
-  if (onRoute) done.push([p.lon, p.lat]);
-  setGeo("done", {type: "Feature", geometry: {type: "LineString", coordinates: done.length > 1 ? done : []}});
-  if (onRoute) setGeo("tolldone", tollDoneGeo(r, n.s));
+  if (onRoute) updateProgress(r, n.s, p.i);   // впереди — яркая линия, позади — тусклый след
   setGeo("off", onRoute || n.offN < 3 ? emptyLine() : {type: "Feature", geometry: {type: "LineString", coordinates: [[f.lon, f.lat], [p.lon, p.lat]]}});
 
   voiceAndHud(n, speedKmh, p, f);
@@ -578,7 +647,7 @@ function buildWatch(r) {
 function voiceAndHud(n, speedKmh, p, f) {
   const r = n.route, s = n.s;
   const far = speedKmh > 85 ? 2000 : speedKmh > 55 ? 1000 : 500, near = speedKmh > 85 ? 500 : speedKmh > 55 ? 300 : 150;
-  while (n.mi < r.mans.length - 1 && r.mans[n.mi].s < s - 15 && ![4, 5, 6].includes(r.mans[n.mi].type)) n.mi++;
+  while (n.mi < r.mans.length - 1 && r.mans[n.mi].s < s - 15) n.mi++;   // промежуточные точки тоже проходим дальше
   const m = r.mans[n.mi], nx = r.mans[n.mi + 1];
   const arrive = m && [4, 5, 6].includes(m.type);
   let d = m ? m.s - s : 0;
@@ -647,8 +716,14 @@ function voiceAndHud(n, speedKmh, p, f) {
   // экран
   $("offroute").hidden = !n.off;
   if (n.off) $("offroute").textContent = "Вы вне маршрута · " + fmtDist(p.d) + " до линии";
+  $("mp").hidden = !m || n.off;
   if (m) {
-    $("turnIcon").innerHTML = turnSvg(m.type);
+    const k = manAfter(r, n.mi), icon = manIcon(r, n.mi);
+    $("mpIcon").innerHTML = icon;
+    $("mpDist").textContent = fmtDist(Math.max(0, d));
+    $("mpNext").hidden = k < 0;
+    if (k >= 0) { $("mpIcon2").innerHTML = manIcon(r, k); $("mpDist2").textContent = fmtDist(Math.max(0, r.mans[k].s - m.s)); }
+    $("turnIcon").innerHTML = icon;
     $("turnDist").textContent = arrive && d < 40 ? "Вы прибыли" : fmtDist(Math.max(0, d));
     $("turnStreet").textContent = clean(m.instruction);
     $("turnThen").textContent = nx && nx.s - m.s < 600 && !arrive ? "Затем: " + clean(nx.instruction) : "";
@@ -779,7 +854,7 @@ function addCorrLayers() {
   const m = S.map; if (!m) return;
   if (m.getSource("cseg")) { m.getSource("cseg").setData(corrSegGeo()); return; }
   m.addSource("cseg", {type: "geojson", data: corrSegGeo()});
-  const before = m.getLayer("route-casing") ? "route-casing" : undefined;
+  const before = routeBottom(m);
   const w = ["interpolate", ["linear"], ["zoom"], 8, 2, 12, 5, 17, 10];
   m.addLayer({id: "cseg-line", type: "line", source: "cseg", filter: ["==", ["get", "dashed"], 0],
     layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#e5484d", "line-width": w}}, before);
@@ -916,7 +991,7 @@ function addRestrLayers() {
   if (m.getSource("rdb")) { m.getSource("rdb").setData(S.restr); return; }
   m.addSource("rdb", {type: "geojson", data: S.restr});
   const col = ["match", ["get", "kind"], "forbidden", "#e5484d", "#f08a24"];
-  const before = m.getLayer("route-casing") ? "route-casing" : undefined;
+  const before = routeBottom(m);
   m.addLayer({id: "rdb-line", type: "line", source: "rdb", minzoom: 8, filter: ["==", ["geometry-type"], "LineString"],
     layout: {"line-cap": "round", "line-join": "round", visibility: S.showRestr ? "visible" : "none"},
     paint: {"line-color": col, "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 12, 4, 17, 9]}}, before);
@@ -943,7 +1018,7 @@ function addEtollLayer() {
   }
   if (!m.getSource("etoll")) m.addSource("etoll", {type: "geojson", data: etollData});
   if (m.getLayer("etoll-line")) { m.setLayoutProperty("etoll-line", "visibility", "visible"); return; }
-  const before = ["rdb-line", "cseg-line", "cseg-dash", "route-casing"].find(id => m.getLayer(id));   // под запретами и маршрутом
+  const before = ["rdb-line", "cseg-line", "cseg-dash", "route-done", "route-casing"].find(id => m.getLayer(id));   // под запретами и маршрутом
   m.addLayer({id: "etoll-line", type: "line", source: "etoll", layout: {"line-cap": "round", "line-join": "round"},
     paint: {"line-color": ["match", ["get", "cat"], "A", "#7b2ff7", "S", "#e6007e", "#00838f"], "line-opacity": 0.9,
       "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 12, 4, 17, 9]}}, before);
