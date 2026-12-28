@@ -1006,6 +1006,10 @@ function signRender() {
   $("smEndClear").hidden = d.lat2 == null;
   $("smUnit").textContent = SIGN_UNIT[d.sign] ? "(" + SIGN_UNIT[d.sign] + ")" : "";
 }
+function picking(text) {   // ждём нового места на карте; значки не мешают нажать рядом со старой точкой
+  document.body.classList.toggle("picking", !!text);
+  $("pickHint").hidden = !text; if (text) $("pickHint").textContent = text + " Нажмите здесь, чтобы отменить.";
+}
 function openSignMenu(lat, lon, existing) {
   S.cdraft = existing ? Object.assign({}, existing)
     : {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lat, lon, kind: "deny", sign: "height", value: null, note: ""};
@@ -1013,6 +1017,7 @@ function openSignMenu(lat, lon, existing) {
   $("smVal").value = S.cdraft.value != null ? String(S.cdraft.value) : "";
   $("smNote").value = S.cdraft.note || "";
   $("smDel").hidden = !(existing && corr.list().some(c => c.id === existing.id && !c.deleted)); $("smErr").hidden = true;
+  $("smMove").hidden = $("smDel").hidden;
   signRender(); $("signMenu").hidden = false;
 }
 document.querySelectorAll("#smKind [data-k]").forEach(b => b.onclick = () => { S.cdraft.kind = b.dataset.k; signRender(); });
@@ -1023,14 +1028,23 @@ function captureDraft() {
   const v = parseFloat($("smVal").value.replace(",", ".")); d.value = v > 0 ? v : null;
 }
 $("smEnd").onclick = () => {
-  captureDraft(); S.cdraft.pickEnd = true; $("signMenu").hidden = true; $("pickHint").hidden = false;
+  captureDraft(); S.cdraft.pickEnd = true; $("signMenu").hidden = true;
+  picking("Долгое нажатие на карте там, где участок заканчивается.");
 };
-$("pickHint").onclick = () => { $("pickHint").hidden = true; if (S.cdraft) { delete S.cdraft.pickEnd; openSignMenu(S.cdraft.lat, S.cdraft.lon, S.cdraft); } };
+$("smMove").onclick = () => {
+  captureDraft(); S.cdraft.pickStart = true; $("signMenu").hidden = true;
+  picking("Долгое нажатие на карте в новом месте точки.");
+};
+$("pickHint").onclick = () => { picking(""); if (S.cdraft) { delete S.cdraft.pickEnd; delete S.cdraft.pickStart; openSignMenu(S.cdraft.lat, S.cdraft.lon, S.cdraft); } };
 $("smEndClear").onclick = () => { const d = S.cdraft; ["lat2", "lon2", "path", "mids", "endChanged"].forEach(k => delete d[k]); signRender(); };
 function onMapPoint(lat, lon) {
   const d = S.cdraft;
+  if (d && d.pickStart) {
+    delete d.pickStart; d.lat = lat; d.lon = lon; d.endChanged = true; picking("");
+    openSignMenu(d.lat, d.lon, d); return;
+  }
   if (d && d.pickEnd) {
-    delete d.pickEnd; d.lat2 = lat; d.lon2 = lon; d.endChanged = true; $("pickHint").hidden = true;
+    delete d.pickEnd; d.lat2 = lat; d.lon2 = lon; d.endChanged = true; picking("");
     openSignMenu(d.lat, d.lon, d); return;
   }
   openSignMenu(lat, lon);

@@ -78,6 +78,8 @@ button.ib svg{width:18px;height:18px;display:block}
 .leaflet-control-layers label > span{display:flex;align-items:center;gap:10px}
 .leaflet-control-layers input[type=radio],.leaflet-control-layers input[type=checkbox]{width:auto;margin:0;flex:none}
 .leaflet-control-layers-separator{margin:6px -12px}
+.picking .leaflet-marker-icon,.picking path.leaflet-interactive{pointer-events:none!important;opacity:.55}
+.picking{cursor:crosshair!important}
 </style>
 </head>
 <body>
@@ -161,6 +163,7 @@ button.ib svg{width:18px;height:18px;display:block}
  <label>Тип<select id="markKind"><option value="deny">Нельзя проехать</option><option value="allow">Можно проехать</option><option value="watch">Контроль ITD</option></select></label>
  <div id="markSignBox"><label>Знак<select id="markSign"><option value="height">Высота</option><option value="weight">Масса</option><option value="width">Ширина</option><option value="length">Длина</option><option value="axle">Нагрузка на ось</option><option value="other">Другое</option></select></label>
  <label id="markValueBox">Число<input id="markValue" type="number" min="0.01" max="100" step="0.01"></label>
+ <div class="row"><button id="markMove" class="sec" type="button">Передвинуть точку</button></div>
  <div class="row"><button id="markEnd" class="sec" type="button">Указать конец участка</button><button id="markClearEnd" class="sec" type="button">Убрать конец</button></div><div id="markEndInfo" class="hint"></div></div>
  <label>Заметка<input id="markNote" maxlength="100"></label>
  <div class="row" style="margin-top:12px"><button id="markSave">Сохранить</button><button id="markCancel" class="sec">Отмена</button><button id="markDelete" class="sec">Удалить</button></div>
@@ -366,7 +369,7 @@ function drawRestr() {
   L.geoJSON({type: "FeatureCollection", features: g.features.filter(f => f.geometry.type === "LineString")}, {
     style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9}),
     onEachFeature: (f, line) => line.on("click", e => {
-      if (markMode || markPickEnd || placePickMode) return;   // щелчок нужен для отметки или места
+      if (markMode || markPickEnd || markPickStart || placePickMode) return;   // щелчок нужен для отметки или места
       L.DomEvent.stopPropagation(e); const path = f.geometry.coordinates.map(c => [c[1], c[0]]);
       L.popup().setLatLng(e.latlng).setContent(osmBox(f.properties.label, path[0], [path])).openOn(map);
     })
@@ -461,11 +464,16 @@ function makeTmpB(ll, label) {
   tmpB._label = label || null;
   tmpB.on("dragend", () => { tmpB._label = null; syncLabels(); });
 }
-let markMode = false, markDraft = null, markPickEnd = false, placePickMode = false;
+let markMode = false, markDraft = null, markPickEnd = false, markPickStart = false, placePickMode = false;
+// пока выбирается новое место, значки не перехватывают щелчок: можно ткнуть совсем рядом со старой точкой
+const picking = on => map.getContainer().classList.toggle("picking", on);
 map.on("click", e => {
   if (markMode) { openMarkEditor(e.latlng.lat, e.latlng.lng); return; }
   if (placePickMode) { placePickMode=false; $("placePick").classList.add("sec"); savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"); return; }
-  if (markPickEnd && markDraft) { markDraft.lat2=e.latlng.lat; markDraft.lon2=e.latlng.lng; markDraft._endChanged=true; markPickEnd=false; $("markDialog").hidden=false; renderMarkEditor(); return; }
+  if (markPickStart && markDraft) {
+    markDraft.lat=e.latlng.lat; markDraft.lon=e.latlng.lng; markDraft._endChanged=true; markPickStart=false; picking(false);
+    $("markDialog").hidden=false; $("markMsg").textContent="Точка передвинута. Нажмите «Сохранить»."; renderMarkEditor(); return; }
+  if (markPickEnd && markDraft) { picking(false); markDraft.lat2=e.latlng.lat; markDraft.lon2=e.latlng.lng; markDraft._endChanged=true; markPickEnd=false; $("markDialog").hidden=false; renderMarkEditor(); return; }
   if (markDraft) return;   // окно отметки открыто: щелчок по карте не добавляет точку маршрута
   addPoint(e.latlng);
 });
@@ -790,7 +798,7 @@ $("build").onclick = async () => {
       const label = {dest: "дост", height: "В", width: "Ш", length: "Д", weight: "", axle: "О"}[p.type];
       const text = label === undefined ? "X" : p.type === "dest" ? "дост" : label + p.value + (p.type === "weight" ? "т" : "");
       const popup = () => osmBox(text, path[0], [path]);
-      line.on("click", e => { if (markMode || markPickEnd || placePickMode) return; L.DomEvent.stopPropagation(e); L.popup().setLatLng(e.latlng).setContent(popup()).openOn(map); });
+      line.on("click", e => { if (markMode || markPickEnd || markPickStart || placePickMode) return; L.DomEvent.stopPropagation(e); L.popup().setLatLng(e.latlng).setContent(popup()).openOn(map); });
       routeMarks.push(Object.assign({ll: L.latLng(path[0]), tip: info, popup}, signs.parse(sec.sign === "dest" ? "dest" : sec.sign)));
     });
     signs.set("route", routeMarks);
@@ -908,7 +916,7 @@ async function savePlaceAt(lat,lon,defaultName) {
  if(!r.ok){alert(await errorText(r));return;}await loadPlaces();
 }
 map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"));
-document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!(markMode||markDraft||placePickMode))return;markMode=false;markDraft=null;markPickEnd=false;placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!(markMode||markDraft||placePickMode))return;markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
 
 // ---------- Отметки водителя: существующий API и формат Android ----------
 function markText(c){if(c.kind==="hide")return "Убран знак: "+osm.title(c.label);if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
@@ -932,9 +940,10 @@ function renderMarkEditor(){
 }
 $("markKind").onchange=renderMarkEditor;$("markSign").onchange=renderMarkEditor;
 $("markMode").onclick=()=>{markMode=!markMode;$("markMode").classList.toggle("sec",!markMode);$("markMsg").textContent=markMode?"Режим включён: щёлкните по карте, чтобы поставить отметку.":"Режим отметки выключен.";};
-$("markEnd").onclick=()=>{if(!markDraft)return;markDraft.kind="deny";markDraft.note=$("markNote").value;markPickEnd=true;$("markDialog").hidden=true;$("markMsg").textContent="Щёлкните по карте в конце запрещённого участка.";};
+$("markEnd").onclick=()=>{if(!markDraft)return;markDraft.kind="deny";markDraft.note=$("markNote").value;markPickEnd=true;picking(true);$("markDialog").hidden=true;$("markMsg").textContent="Щёлкните по карте в конце запрещённого участка.";};
+$("markMove").onclick=()=>{if(!markDraft)return;markDraft.kind=$("markKind").value;markDraft.sign=$("markSign").value;markDraft.note=$("markNote").value;const v=parseFloat($("markValue").value.replace(",","."));markDraft.value=v>0?v:null;markPickStart=true;picking(true);$("markDialog").hidden=true;$("markMsg").textContent="Щёлкните по карте в новом месте точки (Esc — отмена).";};
 $("markClearEnd").onclick=()=>{if(!markDraft)return;["lat2","lon2","path","mids"].forEach(k=>delete markDraft[k]);renderMarkEditor();};
-$("markCancel").onclick=()=>{$("markDialog").hidden=true;markDraft=null;markPickEnd=false;};
+$("markCancel").onclick=()=>{$("markDialog").hidden=true;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);};
 $("markSave").onclick=async()=>{
  if(!markDraft)return;const d=markDraft;d.kind=$("markKind").value;d.sign=$("markSign").value;d.note=$("markNote").value.trim().slice(0,100);
  const v=parseFloat($("markValue").value.replace(",", "."));d.value=d.kind==="deny"&&d.sign!=="other"&&v>0&&v<=100?v:null;
