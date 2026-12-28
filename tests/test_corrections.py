@@ -193,3 +193,19 @@ def test_watch_kind_and_weigh_points():
     box = restrictions_geojson({}, {}, Vehicle(), bbox=(16.5, 51.5, 17.5, 52.5), weigh=[
         {"lat": 52.0, "lon": 17.0}, {"lat": 53.0, "lon": 18.0}])
     assert len(box["features"]) == 1
+
+
+def test_hidden_map_sign_is_not_a_restriction():
+    from api.app.restrict import check_edge, restricted_sections
+    v = Vehicle()
+    road = [(52.0, 17.0), (52.001, 17.0)]
+    item = corr.clean({"id": "h", "lat": 52.0, "lon": 17.0, "kind": "hide", "label": "В3.5", "path": road})
+    removed = corr.hides([item])
+    assert corr.allows([item]) == [] and corr.denies([item], v) == []
+    edge = {"way_id": 1, "coords": road, "length": 0.11}
+    assert restricted_sections([edge], {1: {"h": 3.5}}, v, removed=removed) == []
+    # другой знак на той же дороге остаётся
+    assert check_edge({"h": 3.5, "w": 12}, road, v, removed)[2] == "12 т"
+    # другая дорога с тем же знаком не затронута
+    assert check_edge({"h": 3.5}, [(52.0, 17.01), (52.001, 17.01)], v, removed)[2] == "↕3.5 м"
+    assert corr.clean({"id": "x", "lat": 52, "lon": 17, "kind": "hide"}) is None

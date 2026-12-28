@@ -52,7 +52,7 @@ def clean(item: dict) -> Optional[dict]:
         lat, lon = float(item["lat"]), float(item["lon"])
         kind = item.get("kind")
         sign = item.get("sign") or "other"
-        if not cid or kind not in ("deny", "allow", "watch") or sign not in SIGNS:
+        if not cid or kind not in ("deny", "allow", "watch", "hide") or sign not in SIGNS:
             return None
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return None
@@ -64,6 +64,14 @@ def clean(item: dict) -> Optional[dict]:
                "sign": sign, "value": value, "note": str(item.get("note") or "")[:100],
                "updated": int(item.get("updated") or time.time() * 1000),
                "deleted": bool(item.get("deleted"))}
+        if kind == "hide":  # водитель убрал знак из карты: что за знак и по какой линии
+            label = str(item.get("label") or "")[:12]
+            path = item.get("path")
+            if not label or not isinstance(path, list) or not path:
+                return None
+            out["label"] = label
+            out["path"] = [[round(float(p[0]), 6), round(float(p[1]), 6)] for p in path[:2000]]
+            return out
         if item.get("lat2") is not None and item.get("lon2") is not None:  # участок дороги из двух точек
             lat2, lon2 = float(item["lat2"]), float(item["lon2"])
             if -90 <= lat2 <= 90 and -180 <= lon2 <= 180:
@@ -129,6 +137,30 @@ def allows(items: list[dict]) -> list[tuple[float, float]]:
     return [(c["lat"], c["lon"]) for c in active(items) if c["kind"] == "allow"]
 
 
+def hides(items: list[dict]) -> list[dict]:
+    """Знаки из карты, которые водитель убрал (или заменил своими)."""
+    return [c for c in active(items) if c["kind"] == "hide" and c.get("path")]
+
+
+def _off_path_m(p, path) -> float:
+    """Расстояние от точки до ломаной, м."""
+    k = 111_195 * math.cos(math.radians(p[0]))
+    best = _dist_m(p, path[0])
+    for a, b in zip(path, path[1:]):
+        ax, ay = (a[1] - p[1]) * k, (a[0] - p[0]) * 111_195
+        dx, dy = (b[1] - a[1]) * k, (b[0] - a[0]) * 111_195
+        n = dx * dx + dy * dy
+        t = max(0.0, min(1.0, -(ax * dx + ay * dy) / n)) if n else 0.0
+        best = min(best, math.hypot(ax + t * dx, ay + t * dy))
+    return best
+
+
+def hidden(coords, label: str, removed: list[dict]) -> bool:
+    """Весь отрезок дороги лежит на убранном знаке того же вида."""
+    return bool(coords) and any(
+        h["label"] == label and all(_off_path_m(p, h["path"]) <= 15 for p in coords) for h in removed)
+
+
 def _dist_m(a, b) -> float:
     la = math.radians((a[0] + b[0]) / 2)
     dy = (a[0] - b[0]) * 111_195
@@ -175,6 +207,8 @@ async def fill_paths(items: list[dict], valhalla) -> None:
 
 
 def describe(c: dict) -> str:
+    if c["kind"] == "hide":
+        return f"убран знак из карты: {c.get('label', '')}"
     if c["kind"] == "watch":
         return "контроль ITD" + (f" ({c['note']})" if c.get("note") else "")
     if c["kind"] == "allow":

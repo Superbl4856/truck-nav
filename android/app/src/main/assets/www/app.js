@@ -176,8 +176,8 @@ function prepare(doc) {
   };
   r.tolls = ((doc.toll && doc.toll.sections) || []).filter(s => s.shape).map(s => zone(s, "toll")).filter(Boolean);
   r.privs = ((doc.toll && doc.toll.private_sections) || []).filter(s => s.shape).map(s => zone(s, "priv")).filter(Boolean);
-  r.restr = (doc.restricted || []).filter(s => s.shape).map(s => zone(s, s.kind === "forbidden" ? "bad" : "dest")).filter(Boolean);
-  r.zones = [...r.tolls, ...r.privs, ...r.restr].map((z, i) => Object.assign(z, {id: "z" + i})).sort((a, b) => a.s0 - b.s0);
+  r.restrAll = (doc.restricted || []).filter(s => s.shape).map(s => zone(s, s.kind === "forbidden" ? "bad" : "dest")).filter(Boolean);
+  setZones(r);
   return r;
 }
 
@@ -254,6 +254,67 @@ const signs = (function () {
       const type = t === "ITD" ? "itd" : t === "весы" ? "scale" : t === "дост" || t === "dest" ? "dest" : !num ? "no" :
         /^[В↕]/.test(t) ? "height" : /^[Ш↔]/.test(t) ? "width" : /^О|т\/ось$/.test(t) ? "axle" : /т$/.test(t) ? "weight" : "length";
       return {type, value: num};
+    }
+  };
+})();
+
+// ---------- знаки из карты, убранные или изменённые водителем ----------
+const osm = (function () {
+  const NAMES = {height: "высота", weight: "масса", width: "ширина", length: "длина", axle: "нагрузка на ось",
+    no: "проезд запрещён", dest: "только доставка", itd: "контроль ITD", scale: "весы"};
+  const UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т"};
+  const num = v => v == null ? null : Number(String(v).replace(",", "."));
+  const parse = label => { const p = signs.parse(label); return {type: p.type, value: num(p.value)}; };
+  const key = label => { const p = parse(label); return p.type + "|" + (p.value == null ? "" : p.value); };
+  function off(p, path) {   // расстояние от точки [широта, долгота] до ломаной, м
+    const M = 111195, k = M * Math.cos(p[0] * Math.PI / 180);
+    let best = Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i], b = path[i + 1] || path[i];
+      const ax = (a[1] - p[1]) * k, ay = (a[0] - p[0]) * M, dx = (b[1] - a[1]) * k, dy = (b[0] - a[0]) * M, n = dx * dx + dy * dy;
+      const t = n ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / n)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+    return best;
+  }
+  const hidden = (hides, label, pts) => { const k = key(label); return hides.some(h => key(h.label) === k && pts.every(p => off(p, h.path) <= 15)); };
+  const ll = c => [c[1], c[0]];
+  const ends = f => [ll(f.geometry.coordinates[0]), ll(f.geometry.coordinates[f.geometry.coordinates.length - 1])];
+  const near = (f, p, label) => key(f.properties.label) === key(label) && ends(f).some(e => off(p, [e]) <= 2);
+  return {
+    hidden, parse,
+    // человеческое название: "высота 3.5 м"
+    title(label) { const p = parse(label); return NAMES[p.type] + (p.value != null ? " " + p.value + " " + UNIT[p.type] : ""); },
+    // убрать из слоя запретов то, что водитель убрал
+    filter(fc, hides) {
+      if (!fc || !hides.length) return fc;
+      const vis = fc.features.filter(f => f.geometry.type === "LineString" && !hidden(hides, f.properties.label, f.geometry.coordinates.map(ll)));
+      const pts = fc.features.filter(f => {
+        if (f.geometry.type !== "Point") return false;
+        const p = ll(f.geometry.coordinates), label = f.properties.label;
+        return !hidden(hides, label, [p]) || vis.some(l => near(l, p, label));
+      });
+      return {type: "FeatureCollection", features: vis.concat(pts)};
+    },
+    // какие линии относятся к значку, стоящему в точке at
+    pathsAt(fc, at, label) {
+      const found = fc ? fc.features.filter(f => f.geometry.type === "LineString" && near(f, at, label)).map(f => f.geometry.coordinates.map(ll)) : [];
+      return found.length ? found : [[at]];
+    },
+    hides(label, at, paths) {
+      return paths.map(path => ({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), lat: at[0], lon: at[1],
+        kind: "hide", sign: "other", value: null, label, path: path.slice(0, 2000), note: "", updated: Date.now(), deleted: false}));
+    },
+    // заготовка своей отметки взамен знака из карты
+    replacement(label, path) {
+      const p = parse(label), a = path[0], b = path[path.length - 1];
+      const d = {sign: UNIT[p.type] ? p.type : "other", value: p.value, lat: a[0], lon: a[1]};
+      if (path.length > 1 && off(b, [a]) > 30) {
+        const step = Math.max(1, Math.ceil((path.length - 1) / 50));
+        d.lat2 = b[0]; d.lon2 = b[1]; d.path = path.slice(0, 400); d.mids = [];
+        for (let i = 0; i + 1 < path.length; i += step) d.mids.push([(path[i][0] + path[i + 1][0]) / 2, (path[i][1] + path[i + 1][1]) / 2]);
+      }
+      return d;
     }
   };
 })();
@@ -369,8 +430,34 @@ function showRoute(r) {
   const letter = i => String.fromCharCode(65 + i % 26);
   r.stops.forEach((p, i) => addMarker(pinEl(letter(i + 1), "#6b7785"), [p[1], p[0]]));
   addMarker(pinEl(letter(r.stops.length + 1), "#b4532a"), [b[1], b[0]]);
-  signs.set("route", r.restr.map(z => Object.assign({lat: z.coords[0][0], lon: z.coords[0][1]},
-    signs.parse(z.sign === "dest" ? "dest" : z.sign))));
+  setRouteSigns(r);
+}
+// надпись на знаке маршрута в том же виде, что в слое запретов
+function routeLabel(z) {
+  const p = osm.parse(z.sign === "dest" ? "dest" : z.sign), head = {height: "В", width: "Ш", length: "Д", weight: "", axle: "О"}[p.type];
+  return p.type === "dest" ? "дост" : head === undefined ? "X" : head + p.value + (p.type === "weight" ? "т" : "");
+}
+function setRouteSigns(r) {
+  signs.set("route", r.restr.map(z => Object.assign({lat: z.coords[0][0], lon: z.coords[0][1],
+    tap: () => openOsmMenu(routeLabel(z), z.coords[0], [z.coords])}, signs.parse(z.sign === "dest" ? "dest" : z.sign))));
+}
+const removedSigns = () => corr.active().filter(c => c.kind === "hide" && c.path);
+function setZones(r) {   // участки маршрута без тех знаков, что водитель убрал
+  r.restr = r.restrAll.filter(z => !osm.hidden(removedSigns(), routeLabel(z), z.coords));
+  r.zones = [...r.tolls, ...r.privs, ...r.restr].map((z, i) => Object.assign(z, {id: "z" + i})).sort((a, b) => a.s0 - b.s0);
+}
+// после изменения списка убранных знаков обновить карту, маршрут и голосовые подсказки
+function applyHidden() {
+  if (S.restrRaw) {
+    S.restr = osm.filter(S.restrRaw, removedSigns());
+    if (S.map && S.map.getSource("rdb")) S.map.getSource("rdb").setData(S.restr);
+    setRestrSigns();
+  }
+  const r = S.route;
+  if (!r || !r.restrAll) return;
+  setZones(r); setRouteSigns(r);
+  if (S.nav) { S.nav.watch = null; updateProgress(r, S.nav.s, S.nav.idx); }
+  else if (S.geo) { S.geo.restr = buildGeo(r).restr; setGeo("restr", S.geo.restr); }
 }
 function fitRoute(r) {
   if (!S.map) return;
@@ -404,6 +491,7 @@ function showLayers() {
 }
 window.__back = function () {
   if (!$("pickHint").hidden) { $("pickHint").click(); return true; }
+  if (!$("osmMenu").hidden) { $("osmMenu").hidden = true; return true; }
   if (!$("signMenu").hidden) { $("signMenu").hidden = true; return true; }
   if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
@@ -839,6 +927,7 @@ const corr = {
   active() { return this.list().filter(c => !c.deleted); },
   upsert(c) { this.save(this.list().filter(x => x.id !== c.id).concat([c])); },
   text(c) {
+    if (c.kind === "hide") return "Убран знак: " + osm.title(c.label);
     if (c.kind === "watch") return "Контроль ITD" + (c.note ? " · " + c.note : "");
     if (c.kind === "allow") return "Можно проехать" + (c.note ? " · " + c.note : "");
     return "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") + (c.note ? " · " + c.note : "");
@@ -865,17 +954,18 @@ function renderCorrMarkers() {
   if (!S.map) return;
   if (S.map.isStyleLoaded()) addCorrLayers();
   const list = [];
-  corr.active().forEach(c => {
+  corr.active().filter(c => c.kind !== "hide").forEach(c => {
     const type = c.kind === "watch" ? "itd" : c.kind === "allow" ? "allow" : c.value != null && c.sign !== "other" ? c.sign : "no";
     const pts = [[c.lat, c.lon]].concat(c.lat2 != null ? [[c.lat2, c.lon2]] : []);
     pts.forEach(p => list.push({lat: p[0], lon: p[1], type, value: c.value, tap: () => openSignMenu(c.lat, c.lon, c)}));
   });
   signs.set("corr", list);
+  applyHidden();
 }
 function renderCorrHome() {
   const a = corr.active().slice().sort((x, y) => (y.updated || 0) - (x.updated || 0));
   $("corrList").innerHTML = a.length ? a.map(c => `<div class="citem"><div class="b">${esc(corr.text(c))}<div class="hint">${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}</div></div>
-      <button data-cdel="${esc(c.id)}">✕</button></div>`).join("") : '<div class="hint">Отметок пока нет.</div>';
+      <button data-cdel="${esc(c.id)}">${c.kind === "hide" ? "Вернуть" : "✕"}</button></div>`).join("") : '<div class="hint">Отметок пока нет.</div>';
 }
 function signRender() {
   const d = S.cdraft; if (!d) return;
@@ -932,8 +1022,32 @@ $("smSave").onclick = () => {
   d.note = $("smNote").value.trim().slice(0, 100);
   d.updated = Date.now(); d.deleted = false;
   if (d.endChanged) { delete d.path; delete d.mids; delete d.endChanged; }
+  (d._hide || []).forEach(h => corr.upsert(h)); delete d._hide;
   corr.upsert(d); $("signMenu").hidden = true;
   renderCorrMarkers(); renderCorrHome();
+};
+let osmPick = null;
+function openOsmMenu(label, at, paths) {
+  if (S.cdraft && S.cdraft.pickEnd) return;
+  osmPick = {label, at, paths};
+  const p = osm.parse(label);
+  $("omTitle").textContent = "Знак из карты: " + osm.title(label);
+  $("omEdit").hidden = p.type === "itd" || p.type === "scale";
+  $("osmMenu").hidden = false;
+}
+$("omCancel").onclick = () => { $("osmMenu").hidden = true; };
+$("omDel").onclick = () => {
+  const o = osmPick; $("osmMenu").hidden = true;
+  osm.hides(o.label, o.at, o.paths).forEach(h => corr.upsert(h));
+  renderCorrMarkers(); renderCorrHome();
+};
+$("omEdit").onclick = () => {
+  const o = osmPick; $("osmMenu").hidden = true;
+  const r = osm.replacement(o.label, o.paths.reduce((a, b) => b.length > a.length ? b : a));
+  openSignMenu(r.lat, r.lon);
+  Object.assign(S.cdraft, r, {_hide: osm.hides(o.label, o.at, o.paths)});
+  $("smPos").textContent = "Изменить знак из карты: " + osm.title(o.label);
+  $("smVal").value = r.value != null ? String(r.value) : ""; signRender();
 };
 $("smDel").onclick = () => {
   const d = S.cdraft; if (!d) return;
@@ -998,7 +1112,8 @@ function addRestrLayers() {
 }
 function setRestrSigns() {
   signs.set("restr", !S.restr ? [] : S.restr.features.filter(f => f.geometry.type === "Point").map(f => Object.assign(
-    {lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]}, signs.parse(f.properties.label)))
+    {lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]}, signs.parse(f.properties.label),
+    {tap: () => { const at = [f.geometry.coordinates[1], f.geometry.coordinates[0]]; openOsmMenu(f.properties.label, at, osm.pathsAt(S.restr, at, f.properties.label)); }}))
     .filter(it => S.showRestr || it.type === "itd" || it.type === "scale"));
 }
 // ---------- дороги e-TOLL (та же сеть, по которой считается стоимость) ----------
@@ -1036,9 +1151,9 @@ $("lyEtoll").onchange = e => { S.showEtoll = e.target.checked; ls("showEtoll", S
 function loadRestrFromDevice() {
   if (!restrFileSize()) return;
   fetch("/files/restrictions.json").then(r => r.ok ? r.json() : Promise.reject()).then(g => {
-    S.restr = g; if (S.map) { if (S.map.isStyleLoaded()) addRestrLayers(); else S.map.once("idle", addRestrLayers); }
+    S.restrRaw = g; S.restr = osm.filter(g, removedSigns()); if (S.map) { if (S.map.isStyleLoaded()) addRestrLayers(); else S.map.once("idle", addRestrLayers); }
     renderRestrState();
-  }).catch(() => { S.restr = null; renderRestrState(); });
+  }).catch(() => { S.restr = S.restrRaw = null; renderRestrState(); });
 }
 function renderRestrState() {
   const sz = restrFileSize();
@@ -1062,13 +1177,13 @@ $("btnRestr").onclick = () => {
   ls("ip", $("ip").value.trim());
   $("restrState").textContent = "Загрузка запретных участков…";
   if (!A) { fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))
-      .then(g => { S.restr = g; addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
+      .then(g => { S.restrRaw = g; S.restr = osm.filter(g, removedSigns()); addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
   native.downloadFile(base + "/map/restrictions?" + vehicleQuery(), "restrictions.json", (ok, text) => {
     if (!ok) { renderRestrState(); showHomeMsg("Не удалось загрузить запретные участки: " + text, true); return; }
     loadRestrFromDevice();
   });
 };
-$("btnRestrDel").onclick = () => { if (A) A.deleteFile("restrictions.json"); S.restr = null; setRestrSigns();
+$("btnRestrDel").onclick = () => { if (A) A.deleteFile("restrictions.json"); S.restr = S.restrRaw = null; setRestrSigns();
   if (S.map) { ["rdb-txt", "rdb-pt", "rdb-line"].forEach(id => S.map.getLayer(id) && S.map.removeLayer(id)); if (S.map.getSource("rdb")) S.map.removeSource("rdb"); }
   renderRestrState(); };
 

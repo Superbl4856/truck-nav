@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from .corrections import near_any
+from .corrections import hidden, near_any
 from .gpx import encode_polyline6
 
 
@@ -42,12 +42,29 @@ def check_way(r: Optional[dict], v) -> Optional[tuple[str, str, str]]:
     return None
 
 
-def restricted_sections(edges: list[dict], restrictions: dict[int, dict], v, allow=()) -> list[dict]:
+def check_edge(r: Optional[dict], coords, v, removed=()) -> Optional[tuple[str, str, str]]:
+    """Как check_way, но без знаков, которые водитель убрал на этом отрезке дороги.
+    Другие ограничения той же дороги остаются."""
+    res = check_way(r, v)
+    if not removed:
+        return res
+    r = dict(r or {})
+    while res and hidden(coords, badge_label(res[2]), removed):
+        sign = res[2]
+        key = (("hgv" if r.get("hgv") == "no" else "acc") if sign == "✕" else "hgv" if sign == "dest" else
+               "ax" if sign.endswith("т/ось") else "h" if sign.startswith("↕") else "wd" if sign.startswith("↔") else
+               "w" if sign.endswith(" т") else "l")
+        del r[key]
+        res = check_way(r, v)
+    return res
+
+
+def restricted_sections(edges: list[dict], restrictions: dict[int, dict], v, allow=(), removed=()) -> list[dict]:
     """Подряд идущие рёбра с ограничением одного вида сливаются в участок с геометрией."""
     out: list[dict] = []
     gap = True
     for e in edges:
-        res = check_way(restrictions.get(e.get("way_id")), v)
+        res = check_edge(restrictions.get(e.get("way_id")), e.get("coords"), v, removed)
         if res and allow and near_any(e.get("coords"), allow):
             res = None  # водитель отметил: здесь можно проехать
         if not res:

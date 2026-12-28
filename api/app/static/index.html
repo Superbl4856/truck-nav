@@ -266,6 +266,66 @@ const signs = (function () {
     }
   };
 })();
+// ---------- знаки из карты, убранные или изменённые водителем ----------
+const osm = (function () {
+  const NAMES = {height: "высота", weight: "масса", width: "ширина", length: "длина", axle: "нагрузка на ось",
+    no: "проезд запрещён", dest: "только доставка", itd: "контроль ITD", scale: "весы"};
+  const UNIT = {height: "м", weight: "т", width: "м", length: "м", axle: "т"};
+  const num = v => v == null ? null : Number(String(v).replace(",", "."));
+  const parse = label => { const p = signs.parse(label); return {type: p.type, value: num(p.value)}; };
+  const key = label => { const p = parse(label); return p.type + "|" + (p.value == null ? "" : p.value); };
+  function off(p, path) {   // расстояние от точки [широта, долгота] до ломаной, м
+    const M = 111195, k = M * Math.cos(p[0] * Math.PI / 180);
+    let best = Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i], b = path[i + 1] || path[i];
+      const ax = (a[1] - p[1]) * k, ay = (a[0] - p[0]) * M, dx = (b[1] - a[1]) * k, dy = (b[0] - a[0]) * M, n = dx * dx + dy * dy;
+      const t = n ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / n)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+    return best;
+  }
+  const hidden = (hides, label, pts) => { const k = key(label); return hides.some(h => key(h.label) === k && pts.every(p => off(p, h.path) <= 15)); };
+  const ll = c => [c[1], c[0]];
+  const ends = f => [ll(f.geometry.coordinates[0]), ll(f.geometry.coordinates[f.geometry.coordinates.length - 1])];
+  const near = (f, p, label) => key(f.properties.label) === key(label) && ends(f).some(e => off(p, [e]) <= 2);
+  return {
+    hidden, parse,
+    // человеческое название: "высота 3.5 м"
+    title(label) { const p = parse(label); return NAMES[p.type] + (p.value != null ? " " + p.value + " " + UNIT[p.type] : ""); },
+    // убрать из слоя запретов то, что водитель убрал
+    filter(fc, hides) {
+      if (!fc || !hides.length) return fc;
+      const vis = fc.features.filter(f => f.geometry.type === "LineString" && !hidden(hides, f.properties.label, f.geometry.coordinates.map(ll)));
+      const pts = fc.features.filter(f => {
+        if (f.geometry.type !== "Point") return false;
+        const p = ll(f.geometry.coordinates), label = f.properties.label;
+        return !hidden(hides, label, [p]) || vis.some(l => near(l, p, label));
+      });
+      return {type: "FeatureCollection", features: vis.concat(pts)};
+    },
+    // какие линии относятся к значку, стоящему в точке at
+    pathsAt(fc, at, label) {
+      const found = fc ? fc.features.filter(f => f.geometry.type === "LineString" && near(f, at, label)).map(f => f.geometry.coordinates.map(ll)) : [];
+      return found.length ? found : [[at]];
+    },
+    hides(label, at, paths) {
+      return paths.map(path => ({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), lat: at[0], lon: at[1],
+        kind: "hide", sign: "other", value: null, label, path: path.slice(0, 2000), note: "", updated: Date.now(), deleted: false}));
+    },
+    // заготовка своей отметки взамен знака из карты
+    replacement(label, path) {
+      const p = parse(label), a = path[0], b = path[path.length - 1];
+      const d = {sign: UNIT[p.type] ? p.type : "other", value: p.value, lat: a[0], lon: a[1]};
+      if (path.length > 1 && off(b, [a]) > 30) {
+        const step = Math.max(1, Math.ceil((path.length - 1) / 50));
+        d.lat2 = b[0]; d.lon2 = b[1]; d.path = path.slice(0, 400); d.mids = [];
+        for (let i = 0; i + 1 < path.length; i += step) d.mids.push([(path[i][0] + path[i + 1][0]) / 2, (path[i][1] + path[i + 1][1]) / 2]);
+      }
+      return d;
+    }
+  };
+})();
 const restrLayer = L.layerGroup();
 const layersCtl = L.control.layers(bases, {"Запретные дороги (для моих габаритов)": restrLayer}, {position: "topright", collapsed: true}).addTo(map);
 document.querySelector(".leaflet-control-layers-toggle").addEventListener("click", () => layersCtl.expand());
@@ -277,11 +337,45 @@ async function loadRestr() {
   const q = ["weight_t", "height_m", "width_m", "length_m", "axle_load_t"].map(k => k + "=" + encodeURIComponent($(k).value)).join("&")
     + "&bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
   let g; try { const r = await fetch("/map/restrictions?" + q); if (!r.ok) return; g = await r.json(); } catch (e) { return; }
+  restrRaw = g; drawRestr();
+}
+let restrRaw = null;
+const removedSigns = () => correctionsCache.filter(c => c.kind === "hide" && !c.deleted && c.path);
+// окно знака из карты: убрать или заменить своим
+function osmBox(label, at, paths) {
+  const d = document.createElement("div");
+  d.innerHTML = "<b>Знак из карты: " + esc(osm.title(label)) + "</b><br>";
+  const add = (text, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.onclick = fn; d.appendChild(b); };
+  add("Убрать знак", async () => {
+    if (!confirm("Убрать знак «" + osm.title(label) + "»? Вернуть можно в «Моих отметках».")) return;
+    map.closePopup(); await sendMarks(osm.hides(label, at, paths));
+  });
+  const p = osm.parse(label);
+  if (p.type !== "itd" && p.type !== "scale") add("Изменить", () => {
+    map.closePopup();
+    const path = paths.reduce((a, b) => b.length > a.length ? b : a), r = osm.replacement(label, path);
+    openMarkEditor(r.lat, r.lon); Object.assign(markDraft, r); markDraft._hide = osm.hides(label, at, paths);
+    $("markTitle").textContent = "Изменить знак из карты"; $("markSign").value = r.sign; $("markValue").value = r.value ?? ""; renderMarkEditor();
+  });
+  return d;
+}
+function drawRestr() {
+  if (!restrRaw || !map.hasLayer(restrLayer) || map.getZoom() < 11) return;
+  restrLayer.clearLayers();
+  const g = osm.filter(restrRaw, removedSigns());
   L.geoJSON({type: "FeatureCollection", features: g.features.filter(f => f.geometry.type === "LineString")}, {
-    style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9})
+    style: f => ({color: f.properties.kind === "forbidden" ? "#e5484d" : "#f08a24", weight: 5, opacity: .9}),
+    onEachFeature: (f, line) => line.on("click", e => {
+      if (markMode || markPickEnd || placePickMode) return;   // щелчок нужен для отметки или места
+      L.DomEvent.stopPropagation(e); const path = f.geometry.coordinates.map(c => [c[1], c[0]]);
+      L.popup().setLatLng(e.latlng).setContent(osmBox(f.properties.label, path[0], [path])).openOn(map);
+    })
   }).addTo(restrLayer);
-  signs.set("restr", g.features.filter(f => f.geometry.type === "Point").map(f => Object.assign(
-    {ll: L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), tip: f.properties.name || null}, signs.parse(f.properties.label))));
+  signs.set("restr", g.features.filter(f => f.geometry.type === "Point").map(f => {
+    const at = [f.geometry.coordinates[1], f.geometry.coordinates[0]], label = f.properties.label;
+    return Object.assign({ll: L.latLng(at[0], at[1]), tip: f.properties.name || null,
+      popup: () => osmBox(label, at, osm.pathsAt(g, at, label))}, signs.parse(label));
+  }));
 }
 map.on("overlayadd", loadRestr); map.on("moveend", loadRestr);
 map.on("overlayremove", e => { if (e.layer === restrLayer) signs.set("restr", []); });
@@ -304,6 +398,7 @@ async function loadCorrections() {
   corrLayer.clearLayers();
   const marks = [];
   items.forEach(c => {
+    if (c.kind === "hide") return;   // убранный знак на карте не рисуется
     const deny = c.kind === "deny", watch = c.kind === "watch";
     const txt = watch ? "Контроль ITD" : deny ? "Нельзя: " + SIGN_RU[c.sign] + (c.value != null ? " " + c.value + " " + SIGN_UNIT[c.sign] : "") : "Можно проехать";
     const box = () => {
@@ -326,6 +421,7 @@ async function loadCorrections() {
     }
   });
   signs.set("corr", marks);
+  drawRestr();
 }
 let correctionsCache = [];
 function refreshMarks() { corrSeen = null; return loadCorrections(); }
@@ -690,7 +786,12 @@ $("build").onclick = async () => {
       const info = `${bad ? "ЗАПРЕТ" : "Только местная доставка"}: ${sec.roads.join(", ") || "дорога"} — ${sec.reasons.join("; ")} (${sec.km.toFixed(1)} км)`;
       const line = L.polyline(decode6(sec.shape), {color: col, weight: 9, opacity: .95}).bindTooltip(info, {sticky: true});
       line.addTo(routeLayer); restrLayers.push(line);
-      routeMarks.push(Object.assign({ll: L.latLng(decode6(sec.shape)[0]), tip: info}, signs.parse(sec.sign === "dest" ? "dest" : sec.sign)));
+      const path = decode6(sec.shape), p = osm.parse(sec.sign === "dest" ? "dest" : sec.sign);
+      const label = {dest: "дост", height: "В", width: "Ш", length: "Д", weight: "", axle: "О"}[p.type];
+      const text = label === undefined ? "X" : p.type === "dest" ? "дост" : label + p.value + (p.type === "weight" ? "т" : "");
+      const popup = () => osmBox(text, path[0], [path]);
+      line.on("click", e => { if (markMode || markPickEnd || placePickMode) return; L.DomEvent.stopPropagation(e); L.popup().setLatLng(e.latlng).setContent(popup()).openOn(map); });
+      routeMarks.push(Object.assign({ll: L.latLng(path[0]), tip: info, popup}, signs.parse(sec.sign === "dest" ? "dest" : sec.sign)));
     });
     signs.set("route", routeMarks);
     map.fitBounds(L.featureGroup(d.legs.map((l, i) => L.polyline(decode6(l.shape)))).getBounds(), {padding: [30, 30]});
@@ -810,13 +911,14 @@ map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на �
 document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!(markMode||markDraft||placePickMode))return;markMode=false;markDraft=null;markPickEnd=false;placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
 
 // ---------- Отметки водителя: существующий API и формат Android ----------
-function markText(c){if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
+function markText(c){if(c.kind==="hide")return "Убран знак: "+osm.title(c.label);if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
 function renderMarks(){
  const active=correctionsCache.filter(c=>!c.deleted);
- $("markList").innerHTML=active.length?active.map(c=>`<div class="sv"><span>${esc(markText(c))}${c.note?" · "+esc(c.note):""}<br><small>${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${c.lat2!=null?" — участок":""}</small></span><button class="sec" data-mark-edit="${esc(c.id)}">Открыть</button></div>`).join(""):'<div class="hint">Отметок пока нет.</div>';
+ $("markList").innerHTML=active.length?active.map(c=>`<div class="sv"><span>${esc(markText(c))}${c.note?" · "+esc(c.note):""}<br><small>${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${c.lat2!=null?" — участок":""}</small></span><button class="sec" data-mark-edit="${esc(c.id)}">${c.kind==="hide"?"Вернуть":"Открыть"}</button></div>`).join(""):'<div class="hint">Отметок пока нет.</div>';
  showThree($("markList"));
 }
-$("markList").onclick=e=>{const b=e.target.closest("[data-mark-edit]");if(!b)return;const c=correctionsCache.find(x=>x.id===b.dataset.markEdit);if(c){map.setView([c.lat,c.lon],Math.max(map.getZoom(),14));openMarkEditor(c.lat,c.lon,c);}};
+$("markList").onclick=e=>{const b=e.target.closest("[data-mark-edit]");if(!b)return;const c=correctionsCache.find(x=>x.id===b.dataset.markEdit);if(!c)return;map.setView([c.lat,c.lon],Math.max(map.getZoom(),14));
+ if(c.kind==="hide"){if(confirm("Вернуть знак «"+osm.title(c.label)+"»?"))removeMark(c.id);return;}openMarkEditor(c.lat,c.lon,c);};
 function openMarkEditor(lat,lon,existing){
  markDraft=existing?{...existing}:{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),lat,lon,kind:"deny",sign:"height",value:null,note:"",updated:Date.now(),deleted:false};
  $("markTitle").textContent=existing?"Изменить отметку":"Новая отметка";$("markKind").value=markDraft.kind;$("markSign").value=markDraft.sign||"other";
@@ -839,9 +941,16 @@ $("markSave").onclick=async()=>{
  if(d.kind==="deny"&&d.sign!=="other"&&d.value==null){alert("Введите число со знака (больше 0 и не больше 100).");return;}
  if(d.kind!=="deny"){d.sign="other";d.value=null;["lat2","lon2","path","mids"].forEach(k=>delete d[k]);}
  if(d._endChanged){delete d.path;delete d.mids;delete d._endChanged;}d.updated=Date.now();d.deleted=false;
- const r=await fetch("/corrections/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:[d]})});
- if(!r.ok){alert(await errorText(r));return;}$("markDialog").hidden=true;markDraft=null;markPickEnd=false;$("markMsg").textContent="Отметка сохранена.";await refreshMarks();if(lastBody)rebuild();
+ const extra=d._hide||[];delete d._hide;
+ if(!await sendMarks(extra.concat([d]))){d._hide=extra;return;}
+ $("markDialog").hidden=true;markDraft=null;markPickEnd=false;$("markMsg").textContent="Отметка сохранена.";
 };
+async function sendMarks(items){
+ const r=await fetch("/corrections/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items})});
+ if(!r.ok){alert(await errorText(r));return false;}
+ await refreshMarks();if(lastBody)rebuild();return true;
+}
+async function removeMark(id){const r=await fetch("/corrections/"+encodeURIComponent(id),{method:"DELETE"});if(!r.ok){alert(await errorText(r));return;}await refreshMarks();if(lastBody)rebuild();}
 $("markDelete").onclick=async()=>{if(!markDraft||!confirm("Удалить эту отметку?"))return;const r=await fetch("/corrections/"+encodeURIComponent(markDraft.id),{method:"DELETE"});if(!r.ok){alert(await errorText(r));return;}$("markDialog").hidden=true;markDraft=null;markPickEnd=false;await refreshMarks();if(lastBody)rebuild();};
 $("reloadMarks").onclick=refreshMarks;
 loadPlaces();loadCorrections();setInterval(loadCorrections,10000);

@@ -20,7 +20,7 @@ from .config import get_settings
 from . import corrections as corr
 from .gpx import build_gpx, decode_polyline6, encode_polyline6
 from .corrections import near_any
-from .restrict import (check_way, load_geometry, load_restrictions, restricted_sections,
+from .restrict import (check_edge, load_geometry, load_restrictions, restricted_sections,
                        restrictions_geojson, load_weigh)
 from . import saved, places
 from .models import RouteRequest, SaveRouteRequest, Vehicle
@@ -123,7 +123,7 @@ def _midpoint(coords: list) -> tuple[float, float]:
     return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
 
 
-async def find_mid(a, b, st, opts: dict, language: str, vehicle, deny=(), allow=()):
+async def find_mid(a, b, st, opts: dict, language: str, vehicle, deny=(), allow=(), removed=()):
     """Маршрут между двумя разрешёнными точками. Сначала настоящий грузовой (Valhalla);
     если его нет, то обычный, в обход рёбер, где грузовику нельзя по тегам карты."""
     pts = [{"lat": a[0], "lon": a[1]}, {"lat": b[0], "lon": b[1]}]
@@ -143,7 +143,7 @@ async def find_mid(a, b, st, opts: dict, language: str, vehicle, deny=(), allow=
             break
         best = (mleg, medges)
         bad = [e for e in medges if e.get("coords")
-               and check_way(st.restrictions.get(e.get("way_id")), vehicle)
+               and check_edge(st.restrictions.get(e.get("way_id")), e["coords"], vehicle, removed)
                and not near_any(e["coords"], allow)]
         if not bad:
             break
@@ -152,12 +152,12 @@ async def find_mid(a, b, st, opts: dict, language: str, vehicle, deny=(), allow=
 
 
 async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str, vehicle,
-                     deny=(), allow=()):
+                     deny=(), allow=(), removed=()):
     """Обычный (auto) маршрут может начинаться/кончаться в запретной зоне — эти «хвосты»
     остаются как есть (будут красными). Всё между первым и последним разрешённым ребром
     пересчитывается: грузовым маршрутом, а если его нет, то в обход запретных дорог."""
     restr = st.restrictions
-    flags = [check_way(restr.get(e.get("way_id")), vehicle) is not None
+    flags = [check_edge(restr.get(e.get("way_id")), e.get("coords"), vehicle, removed) is not None
              and not near_any(e.get("coords"), allow) for e in edges]
     legal = [k for k, f in enumerate(flags) if not f]
     if not legal:
@@ -168,7 +168,7 @@ async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str
     a, b = edges[i].get("coords"), edges[j].get("coords")
     if not a or not b:
         return None
-    found = await find_mid(a[0], b[-1], st, opts, language, vehicle, deny, allow)
+    found = await find_mid(a[0], b[-1], st, opts, language, vehicle, deny, allow, removed)
     if not found:
         return None
     mleg, mid_edges = found
@@ -199,13 +199,14 @@ async def stitch_leg(leg: dict, edges: list[dict], st, opts: dict, language: str
     return new_leg, edges[:i] + mid_edges + edges[j + 1:]
 
 
-async def try_allow_route(points, allow, base_trip, st, req, go):
+async def try_allow_route(points, allow, base_trip, st, req, go, removed=()):
     """Водитель отметил «здесь можно проехать» там, где карта запрещает. Пробуем маршрут через
     такую точку (обычные дороги). Берём его, только если он короче и на нём нет других запретов."""
     base_len = float(base_trip["summary"]["length"])
     legs_pts = [decode_polyline6(l["shape"]) for l in base_trip["legs"]]
     cands = []
-    for p in allow:
+    through = list(allow) + [tuple(h["path"][len(h["path"]) // 2]) for h in removed]
+    for p in through:
         best = min(((corr.nearest_vertex(c, p), k) for k, c in enumerate(legs_pts)), default=None)
         if best and 60 < best[0] <= 3000:  # дальше 3 км не имеет смысла; ближе 60 м — уже едем там
             cands.append((best[0], best[1], p))
@@ -220,7 +221,7 @@ async def try_allow_route(points, allow, base_trip, st, req, go):
                 edges += await st.valhalla.trace_edges(leg["shape"], {}, costing="auto")
         except ValhallaError:
             continue
-        if not restricted_sections(edges, st.restrictions, req.vehicle, allow):
+        if not restricted_sections(edges, st.restrictions, req.vehicle, allow, removed):
             return trip
     return None
 
@@ -233,6 +234,7 @@ async def build_route(req: RouteRequest, st) -> dict:
     items = corr.load(getattr(st, "corrections_path", None))
     deny = corr.denies(items, req.vehicle)
     allow = corr.allows(items)
+    removed = corr.hides(items)
     notes: list[str] = []
 
     async def go(costing: str, o: dict, pts: list[dict]):
@@ -260,8 +262,8 @@ async def build_route(req: RouteRequest, st) -> dict:
         except ValhallaError:
             raise http_error(e)
         relaxed = True
-    if not relaxed and allow and st.restrictions:
-        alt = await try_allow_route(points, allow, trip, st, req, go)
+    if not relaxed and (allow or removed) and st.restrictions:
+        alt = await try_allow_route(points, allow, trip, st, req, go, removed)
         if alt:
             trip, via_allow = alt, True
     t_costing, t_opts = ("auto", {}) if (relaxed or via_allow) else ("truck", opts)
@@ -283,7 +285,7 @@ async def build_route(req: RouteRequest, st) -> dict:
             trace_ok = False
         if relaxed and leg_edges and st.restrictions:
             stitched = await stitch_leg(leg, leg_edges, st, opts, req.language, req.vehicle,
-                                        deny, allow)
+                                        deny, allow, removed)
             if stitched:
                 leg_d, leg_edges = stitched
         legs.append(leg_d)
@@ -295,7 +297,8 @@ async def build_route(req: RouteRequest, st) -> dict:
                             req.toll.zero_emission, req.date or date.today(), net=st.etoll_net)
         warnings = warnings + toll["warnings"]
 
-    restricted = restricted_sections(edges, st.restrictions, req.vehicle, allow) if st.restrictions else []
+    restricted = (restricted_sections(edges, st.restrictions, req.vehicle, allow, removed)
+                  if st.restrictions else [])
     forb = sum(s["km"] for s in restricted if s["kind"] == "forbidden")
     dest = sum(s["km"] for s in restricted if s["kind"] == "destination")
     if relaxed:
