@@ -119,7 +119,7 @@ button.ib svg{width:18px;height:18px;display:block}
 #placeDialog{position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006;display:flex;flex-direction:column;gap:8px}
 #placeDialog h2{margin:0;font-size:18px}
 #placeDialog[hidden],#folderTools[hidden]{display:none}
-.placepop b{display:block;margin-bottom:4px}.placepop button{padding:5px 8px;font-size:13px;margin:4px 4px 0 0}
+.placepop b{display:block;margin-bottom:4px}.placepop button.also{display:block;text-align:left}.placepop button{padding:5px 8px;font-size:13px;margin:4px 4px 0 0}
 </style>
 </head>
 <body>
@@ -1031,7 +1031,7 @@ function saveBlob(blob, fname) {
 loadSaved();
 
 // ---------- Мои места: постоянное хранилище на сервере ----------
-let placesCache = [], foldersCache = [], curFolder = "all";   // "all", "" (без папки) или id папки
+let placesCache = [], foldersCache = [], selPlace = null, curFolder = "all";   // "all", "" (без папки) или id папки
 const placeLayer = L.layerGroup();
 layersCtl.addOverlay(placeLayer, "Мои места на карте");
 try { if (localStorage.getItem("trucknav_places") !== "0") placeLayer.addTo(map); } catch (e) { placeLayer.addTo(map); }
@@ -1065,14 +1065,21 @@ function renderPlaces() {
 }
 function drawPlaces() {
   placeLayer.clearLayers();
-  placesCache.forEach(x => {
-    const m = L.circleMarker([x.lat, x.lon], {radius: 8, color: "#fff", weight: 2, fillColor: folderOf(x)?.color || "#7d8a96", fillOpacity: 1, bubblingMouseEvents: false});
+  // выбранная папка и выбранная точка рисуются сверху: иначе соседняя точка другого цвета их закрывает
+  const rank = x => x.id === selPlace ? 2 : curFolder !== "all" && (folderOf(x) ? x.folder : "") === curFolder ? 1 : 0;
+  placesCache.slice().sort((a, b) => rank(a) - rank(b)).forEach(x => {
+    const m = L.circleMarker([x.lat, x.lon], {radius: x.id === selPlace ? 11 : 8, color: "#fff", weight: 2, fillColor: folderOf(x)?.color || "#7d8a96", fillOpacity: 1, bubblingMouseEvents: false});
     m.bindPopup(() => {
       const box = document.createElement("div"); box.className = "placepop";
       box.innerHTML = `<b>${esc(x.name)}</b>${esc(folderOf(x)?.name || "Без папки")}${x.note ? "<br>" + esc(x.note) : ""}<br>`;
       [["from", "Старт"], ["to", "Финиш"], ["via", "+точка"], ["edit", "Изменить"]].forEach(([action, text]) => {
         const b = document.createElement("button"); b.type = "button"; b.textContent = text;
         b.onclick = () => { map.closePopup(); placeAction(x, action); }; box.appendChild(b);
+      });
+      placesCache.filter(p => p.id !== x.id && map.distance([p.lat, p.lon], [x.lat, x.lon]) < 15).forEach(p => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "sec also";
+        b.innerHTML = `<i class="fdot" style="--c:${esc(folderOf(p)?.color || "#7d8a96")}"></i> Здесь же: ${esc(p.name)}`;
+        b.onclick = () => placeAction(p, "show"); box.appendChild(b);
       });
       return box;
     });
@@ -1101,7 +1108,7 @@ $("folderTabs").onclick = async e => {
   if (b.id === "folderNew") {
     const name = prompt("Название новой папки:", ""); if (!name || !name.trim()) return;
     const f = await postJson("/folders", {name}); if (f) { curFolder = f.id; await loadPlaces(); }
-  } else { curFolder = b.dataset.folder; renderPlaces(); $("placesList").scrollTop = 0; }
+  } else { curFolder = b.dataset.folder; selPlace = null; renderPlaces(); drawPlaces(); $("placesList").scrollTop = 0; }
 };
 $("folderRename").onclick = async () => {
   const f = foldersCache.find(x => x.id === curFolder); if (!f) return;
@@ -1140,7 +1147,7 @@ $("placesList").onclick=async e=>{
 };
 async function placeAction(x,action){
  if(action==="edit"){openPlaceEditor(x);return;}
- if(action==="show"){if(!map.hasLayer(placeLayer))placeLayer.addTo(map);map.setView([x.lat,x.lon],Math.max(map.getZoom(),15));placeLayer.eachLayer(m=>{if(m.placeId===x.id)m.openPopup();});return;}
+ if(action==="show"){if(!map.hasLayer(placeLayer))placeLayer.addTo(map);selPlace=x.id;drawPlaces();map.setView([x.lat,x.lon],Math.max(map.getZoom(),15));placeLayer.eachLayer(m=>{if(m.placeId===x.id)m.openPopup();});return;}
  if(action==="delete"){if(!confirm("Удалить место «"+x.name+"»?"))return;const r=await fetch("/places/"+encodeURIComponent(x.id),{method:"DELETE"});if(!r.ok){alert("Не удалось удалить место.");return;}await loadPlaces();return;}
  const ll=L.latLng(x.lat,x.lon);
  if(action==="from"){setEndpoint("from",x.lat,x.lon,x.name);}

@@ -9,7 +9,7 @@ const table = key => ({
   put(x) { this.save(this.all().filter(y => y.id !== x.id).concat([x])); }
 });
 const places = table("places"), folders = table("folders");
-let curFolder = "all", showPlaces = ls("showPlaces") !== "0", armedDel = null;
+let selPlace = null, curFolder = "all", showPlaces = ls("showPlaces") !== "0", armedDel = null;
 // ближе 15 м — то же самое место, второй раз не записываем
 const twinOf = x => places.live().find(p => p.id !== x.id && hav([p.lat, p.lon], [x.lat, x.lon]) < 15);
 const folderOf = (x, list) => (list || folders.live()).find(f => f.id === x.folder);
@@ -37,8 +37,10 @@ function renderPlaces() {
 // ---------- точки на карте ----------
 function placesGeo() {
   const fs = folders.live();
+  // выбранная папка и выбранная точка рисуются сверху: иначе соседняя точка другого цвета их закрывает
+  const rank = x => x.id === selPlace ? 2 : curFolder !== "all" && (folderOf(x, fs) ? x.folder : "") === curFolder ? 1 : 0;
   return {type: "FeatureCollection", features: places.live().map(x => ({type: "Feature",
-    properties: {id: x.id, color: folderOf(x, fs)?.color || "#7d8a96"}, geometry: {type: "Point", coordinates: [x.lon, x.lat]}}))};
+    properties: {id: x.id, color: folderOf(x, fs)?.color || "#7d8a96", rank: rank(x)}, geometry: {type: "Point", coordinates: [x.lon, x.lat]}}))};
 }
 function addPlaceLayer() {
   const m = S.map; if (!m) return;
@@ -46,7 +48,9 @@ function addPlaceLayer() {
   else m.addSource("places", {type: "geojson", data: placesGeo()});
   if (!m.getLayer("places-dot")) m.addLayer({id: "places-dot", type: "circle", source: "places",
     paint: {"circle-color": ["get", "color"], "circle-stroke-color": "#fff", "circle-stroke-width": 2,
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4, 10, 7, 15, 11]}});
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, ["case", ["==", ["get", "rank"], 2], 7, 4],
+        10, ["case", ["==", ["get", "rank"], 2], 10, 7], 15, ["case", ["==", ["get", "rank"], 2], 15, 11]]},
+    layout: {"circle-sort-key": ["get", "rank"]}});
   m.setLayoutProperty("places-dot", "visibility", showPlaces ? "visible" : "none");
 }
 function redrawPlaces() {
@@ -56,6 +60,7 @@ function redrawPlaces() {
 function showOnMap(x) {
   if (!S.map) return;
   if (!showPlaces) { showPlaces = true; ls("showPlaces", "1"); addPlaceLayer(); }
+  selPlace = x.id; addPlaceLayer();
   S.centerOnFix = false; closeMenu();
   S.map.jumpTo({center: [x.lon, x.lat], zoom: 15});
 }
@@ -64,7 +69,8 @@ function showOnMap(x) {
 function openPlace(x) {
   const fs = folders.live(), old = places.live().some(p => p.id === x.id);
   $("pmTitle").textContent = old ? "Место" : "Новое место";
-  $("pmPos").textContent = x.lat.toFixed(5) + ", " + x.lon.toFixed(5);
+  const also = places.live().filter(p => p.id !== x.id && hav([p.lat, p.lon], [x.lat, x.lon]) < 15);
+  $("pmPos").textContent = x.lat.toFixed(5) + ", " + x.lon.toFixed(5) + (also.length ? ". Здесь же: " + also.map(p => p.name).join("; ") : "");
   $("pmName").value = x.name || ""; $("pmNote").value = x.note || "";
   $("pmFolder").innerHTML = '<option value="">Без папки</option>' + fs.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
   $("pmFolder").value = folderOf(x, fs) ? x.folder : "";
@@ -112,7 +118,7 @@ $("fmCancel").onclick = () => { $("folderMenu").hidden = true; };
 $("folderTabs").onclick = e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.id === "folderNew") { openFolder(null); return; }
-  curFolder = b.dataset.folder; renderPlaces();
+  curFolder = b.dataset.folder; selPlace = null; redrawPlaces();
 };
 $("folderEdit").onclick = () => { const f = folders.live().find(x => x.id === curFolder); if (f) openFolder(f); };
 $("folderDel").onclick = () => {   // сами места остаются, только без папки
