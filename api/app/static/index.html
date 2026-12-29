@@ -120,6 +120,13 @@ button.ib svg{width:18px;height:18px;display:block}
 #placeDialog h2{margin:0;font-size:18px}
 #placeDialog[hidden],#folderTools[hidden]{display:none}
 .placepop b{display:block;margin-bottom:4px}.placepop button.also{display:block;text-align:left}.placepop button{padding:5px 8px;font-size:13px;margin:4px 4px 0 0}
+#dupDialog{position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100vw - 24px));max-height:88vh;background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006;display:flex;flex-direction:column;gap:8px}
+#dupDialog[hidden]{display:none}
+#dupDialog h2{margin:0;font-size:18px}
+#dupList{overflow-y:auto;min-height:0}
+#dupList fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;padding:6px 10px}
+#dupList label{display:flex;flex-direction:row;align-items:center;gap:10px;padding:6px 0;color:var(--fg);font-size:14px;cursor:pointer}
+#dupList input{width:20px;height:20px;flex:none;margin:0}
 </style>
 </head>
 <body>
@@ -169,7 +176,7 @@ button.ib svg{width:18px;height:18px;display:block}
     <div id="folderTools" class="row" hidden><button id="folderRename" class="sec" type="button">✎ Переименовать</button><button id="folderColor" class="sec" type="button">🎨 Цвет</button><button id="folderDel" class="sec" type="button">Удалить папку</button></div>
     <input id="placeSearch" type="text" placeholder="Поиск по названию">
     <div id="placesList" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button><button id="placeImport" class="sec" type="button">Импорт из файла</button></div>
+    <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button><button id="placeImport" class="sec" type="button">Импорт из файла</button><button id="placeDups" class="sec" type="button">Убрать повторы</button></div>
     <input id="placeFile" type="file" accept=".zip,.json,.csv,.gpx,.kml,.kmz" hidden>
     <div class="hint">Также можно сохранить любую точку маршрута через её маркер на карте.</div>
   </div>
@@ -222,6 +229,12 @@ button.ib svg{width:18px;height:18px;display:block}
  <label>Папка<select id="pdFolder"></select></label>
  <label>Заметка<input id="pdNote" maxlength="500"></label>
  <div class="row" style="margin-top:12px"><button id="pdSave" type="button">Сохранить</button><button id="pdCancel" class="sec" type="button">Отмена</button></div>
+</div>
+<div id="dupDialog" hidden role="dialog" aria-label="Повторы">
+ <h2>Повторы в одном месте</h2>
+ <p class="hint">В каждой группе отметьте, какую точку оставить. Группы с отметкой «Оставить все» не изменятся.</p>
+ <div id="dupList"></div>
+ <div class="row"><button id="dupOk" type="button">Удалить лишние</button><button id="dupCancel" class="sec" type="button">Отмена</button></div>
 </div>
 <div id="markDialog" hidden style="position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006">
  <h2 id="markTitle">Новая отметка</h2>
@@ -1126,6 +1139,43 @@ $("folderDel").onclick = async () => {
   if (!r.ok) { alert(await errorText(r)); return; }
   curFolder = "all"; await loadPlaces();
 };
+// ---------- повторы: ничего не удаляется без выбора и подтверждения ----------
+let dupGroups = [];
+function findDups() {   // группы точек, стоящих ближе 15 м друг к другу
+  const groups = [];
+  placesCache.forEach(x => {
+    const near = groups.filter(g => g.some(p => map.distance([p.lat, p.lon], [x.lat, x.lon]) < 15));
+    if (!near.length) { groups.push([x]); return; }
+    near[0].push(x);
+    near.slice(1).forEach(g => { near[0].push(...g); groups.splice(groups.indexOf(g), 1); });
+  });
+  return groups.filter(g => g.length > 1);
+}
+$("placeDups").onclick = async () => {
+  await loadPlaces();
+  dupGroups = findDups();
+  if (!dupGroups.length) { setMsg("Повторов нет."); return; }
+  $("dupList").innerHTML = dupGroups.map((g, i) => `<fieldset><legend>Место ${i + 1} из ${dupGroups.length}</legend>`
+    + g.map(x => `<label><input type="radio" name="dup${i}" value="${esc(x.id)}"><i class="fdot" style="--c:${esc(folderOf(x)?.color || "#7d8a96")}"></i><span><b>${esc(x.name)}</b><br><small>${esc(folderOf(x)?.name || "Без папки")}${x.note ? " · " + esc(x.note) : ""}</small></span></label>`).join("")
+    + `<label><input type="radio" name="dup${i}" value="" checked><span>Оставить все</span></label></fieldset>`).join("");
+  $("dupDialog").hidden = false;
+  $("dupList").scrollTop = 0;
+};
+$("dupCancel").onclick = () => { $("dupDialog").hidden = true; };
+$("dupOk").onclick = async () => {
+  const gone = dupGroups.flatMap((g, i) => {
+    const keep = $("dupList").querySelector(`input[name="dup${i}"]:checked`).value;
+    return keep ? g.filter(x => x.id !== keep) : [];
+  });
+  if (!gone.length) { alert("Ничего не выбрано: в каждой группе стоит «Оставить все»."); return; }
+  if (!confirm("Удалить точек: " + gone.length + "?\n\n" + gone.map(x => "• " + x.name).join("\n"))) return;
+  for (const x of gone) {
+    const r = await fetch("/places/" + encodeURIComponent(x.id), {method: "DELETE"});
+    if (!r.ok) { alert(await errorText(r)); break; }
+  }
+  $("dupDialog").hidden = true; await loadPlaces();
+  setMsg("Удалено точек: " + gone.length + ".");
+};
 $("placeImport").onclick = () => $("placeFile").click();
 $("placeFile").onchange = async () => {
   const file = $("placeFile").files[0]; $("placeFile").value = ""; if (!file) return;
@@ -1163,7 +1213,7 @@ async function savePlaceAt(lat,lon,defaultName) {
  if(!r.ok){alert(await errorText(r));return;}await loadPlaces();
 }
 map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"));
-document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(!$("placeDialog").hidden){$("placeDialog").hidden=true;return;}if(!(markMode||markDraft||placePickMode)){setMenu(false);return;}markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(!$("placeDialog").hidden){$("placeDialog").hidden=true;return;}if(!$("dupDialog").hidden){$("dupDialog").hidden=true;return;}if(!(markMode||markDraft||placePickMode)){setMenu(false);return;}markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
 
 // ---------- Отметки водителя: существующий API и формат Android ----------
 function markText(c){if(c.kind==="hide")return "Убран знак: "+osm.title(c.label);if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}
