@@ -62,3 +62,21 @@ def test_points_file_formats():
     for bad in (b"hello", b'{"a":1}', b"PK\x03\x04junk", b"<html></html>"):
         with pytest.raises(ValueError):
             read_points(bad)
+
+
+def test_sync_newer_wins_and_deletion_travels(tmp_path):
+    path = str(tmp_path / "places.json")
+    old = places.upsert(path, {"name": "Склад", "lat": 54.1, "lon": 18.2})
+    folder = places.upsert_folder(path, {"name": "Порты"})
+    phone = [{**old, "name": "Склад (тел.)", "updated": old["updated"] + 5, "folder": folder["id"]},
+             {"id": "p2", "name": "С телефона", "lat": 54.2, "lon": 18.3, "updated": 10},
+             {"name": "без id", "lat": 1, "lon": 1}, "мусор"]
+    res = places.sync(path, phone, [])
+    assert [p["name"] for p in places.list_places(path)] == ["С телефона", "Склад (тел.)"]
+    assert len(res["places"]) == 2 and res["folders"][0]["name"] == "Порты"
+    import time; time.sleep(0.02)
+    places.remove(path, old["id"])
+    res = places.sync(path, phone, [{**folder, "deleted": True, "updated": folder["updated"] + 5}])
+    assert [p["name"] for p in places.list_places(path)] == ["С телефона"]   # старая копия не воскрешает
+    assert next(p for p in res["places"] if p["id"] == old["id"])["deleted"]
+    assert places.list_folders(path) == []

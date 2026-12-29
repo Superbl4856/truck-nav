@@ -57,7 +57,7 @@
 <div id="pickHint" hidden>Долгое нажатие на карте там, где участок заканчивается. Нажмите здесь, чтобы отменить.</div>
 <div id="osmMenu" class="sheet" hidden>
   <div id="omTitle" class="h2"></div>
-  <div class="hint">Убранный знак можно вернуть: главный экран → «Мои отметки знаков» → «Вернуть».</div>
+  <div class="hint">Убранный знак можно вернуть: меню ☰ → «Мои отметки знаков» → «Вернуть».</div>
   <div class="row"><button id="omDel" class="danger">Убрать знак</button><button id="omEdit" class="primary">Изменить</button><button id="omCancel">Отмена</button></div>
 </div>
 
@@ -75,7 +75,7 @@
     <label id="smValWrap">Число на знаке <span id="smUnit"></span>
       <input id="smVal" type="text" inputmode="decimal" placeholder="например, 3.9" autocomplete="off"></label>
   </div>
-  <div class="row"><button id="smMove" hidden>Передвинуть точку</button></div>
+  <div class="row"><button id="smPlace" hidden>⭐ Сохранить как место</button><button id="smMove" hidden>Передвинуть точку</button></div>
   <div id="smSeg">
     <div id="smSegInfo" class="hint"></div>
     <div class="row"><button id="smEnd">Указать конец участка</button><button id="smEndClear" hidden>Убрать конец</button></div>
@@ -97,6 +97,7 @@
   </div>
   <label class="chk"><input type="checkbox" id="lyRestr"> Запретный проезд</label>
   <label class="chk"><input type="checkbox" id="lyEtoll"> Дороги e-TOLL</label>
+  <label class="chk"><input type="checkbox" id="lyPlaces"> Мои места</label>
   <div class="hint">e-TOLL: фиолетовые — A, розовые — S, бирюзовые — прочие.</div>
   <div id="lmHint">Спутник и гибрид работают только с интернетом. Схема работает без интернета, если загружена карта.</div>
   <div class="row"><button id="lmClose">Закрыть</button></div>
@@ -119,13 +120,31 @@
 <div id="home" hidden>
   <div class="wrap">
     <button id="btnToMap" class="primary">← К карте</button>
-    <h1>Truck Nav</h1>
+    <div class="ahead"><button id="menuBack" type="button" hidden>‹ Назад</button><h1 id="pageTitle">Truck Nav</h1></div>
     <div id="chips"></div>
-
-    <h2>Маршруты</h2>
+    <div id="homeMsg"></div>
+    <nav class="page mlist" data-page="main" data-title="Truck Nav">
+        <button type="button" data-go="places"><span>⭐</span>Мои места<b>›</b></button>
+        <button type="button" data-go="routes"><span>🧭</span>Маршруты<b>›</b></button>
+        <button type="button" data-go="marks"><span>📍</span>Мои отметки знаков<b>›</b></button>
+        <button type="button" data-go="laptop"><span>💻</span>Ноутбук<b>›</b></button>
+        <button type="button" data-go="restr"><span>⛔</span>Запретные участки<b>›</b></button>
+        <button type="button" data-go="map"><span>🗺</span>Оффлайн-карта<b>›</b></button>
+        <button type="button" data-go="check"><span>🔧</span>Проверка<b>›</b></button>
+    </nav>
+    <section class="page" data-page="places" data-title="Мои места" hidden>
+      <div id="folderTabs" role="group" aria-label="Папки"></div>
+      <div class="row" id="folderTools" hidden><button id="folderEdit">✎ Название и цвет</button><button id="folderDel">Удалить папку</button></div>
+      <input id="placeSearch" type="text" placeholder="Поиск по названию" autocomplete="off">
+      <div id="placesList"></div>
+      <div class="row"><button id="placeHere">＋ Сохранить, где я</button><button id="btnPlacesSync" class="primary">Синхронизировать с ноутбуком</button></div>
+      <div id="placesMsg"></div>
+      <small class="hint">Новое место можно поставить и долгим нажатием на карту. Синхронизация переносит точки и папки между ноутбуком и телефоном в обе стороны.</small>
+    </section>
+    <section class="page" data-page="routes" data-title="Маршруты" hidden>
     <div id="routes"></div>
-
-    <h2>Ноутбук</h2>
+    </section>
+    <section class="page" data-page="laptop" data-title="Ноутбук" hidden>
     <div class="card">
       <label>Адрес ноутбука (в той же Wi-Fi)
         <input id="ip" type="text" inputmode="url" placeholder="например, 192.168.43.20:8080" autocomplete="off"></label>
@@ -136,16 +155,16 @@
       </div>
       <div id="laptopList"></div>
     </div>
-
-    <h2>Мои отметки знаков</h2>
+    </section>
+    <section class="page" data-page="marks" data-title="Мои отметки знаков" hidden>
     <div class="card">
       <div id="corrList"></div>
       <div class="row"><button id="btnCorrSync" class="primary">Синхронизировать с ноутбуком</button></div>
       <div id="corrMsg"></div>
       <small class="hint">Отметка ставится долгим нажатием на карту или кнопкой ⚑ во время езды. После синхронизации ноутбук строит маршруты с учётом ваших отметок. Уже готовые маршруты надо построить заново.</small>
     </div>
-
-    <h2>Запретные участки на карте</h2>
+    </section>
+    <section class="page" data-page="restr" data-title="Запретные участки" hidden>
     <div class="card">
       <div id="restrState"></div>
       <div class="row">
@@ -154,8 +173,8 @@
       </div>
       <small class="hint">Красным показаны дороги, где вам нельзя проехать (по габаритам и весу из вашего последнего маршрута), оранжевым только местная доставка. В начале и в конце каждой дороги стоит значок с ограничением. Работает без интернета. Обновляйте, когда меняете габариты.</small>
     </div>
-
-    <h2>Оффлайн-карта Польши</h2>
+    </section>
+    <section class="page" data-page="map" data-title="Оффлайн-карта Польши" hidden>
     <div class="card">
       <div id="mapState"></div>
       <div id="mapBar" hidden><div id="mapFill"></div></div>
@@ -167,8 +186,8 @@
       </div>
       <small class="hint">Без карты вы видите только линию маршрута, подсказки и голос работают.</small>
     </div>
-
-    <h2>Проверка</h2>
+    </section>
+    <section class="page" data-page="check" data-title="Проверка" hidden>
     <div class="card">
       <div class="row">
         <button id="btnVoice">Проверить голос</button>
@@ -176,9 +195,27 @@
       </div>
       <div id="testOut" class="hint"></div>
     </div>
-    <div id="homeMsg"></div>
+    </section>
     <input id="fileIn" type="file" accept=".json,application/json" hidden>
   </div>
+</div>
+
+<div id="placeMenu" class="sheet" hidden>
+  <div class="h2" id="pmTitle">Место</div>
+  <div id="pmPos" class="hint"></div>
+  <label>Название<input id="pmName" type="text" maxlength="100" autocomplete="off"></label>
+  <label>Папка<select id="pmFolder"></select></label>
+  <label>Заметка<input id="pmNote" type="text" maxlength="500" autocomplete="off"></label>
+  <div id="pmErr" class="err" hidden></div>
+  <div class="row"><button id="pmSave" class="primary">Сохранить</button><button id="pmShow">На карте</button><button id="pmDel" class="danger">Удалить</button><button id="pmCancel">Отмена</button></div>
+</div>
+
+<div id="folderMenu" class="sheet" hidden>
+  <div class="h2" id="fmTitle">Новая папка</div>
+  <label>Название<input id="fmName" type="text" maxlength="40" autocomplete="off" placeholder="например, Парковки"></label>
+  <div id="fmColors" role="group" aria-label="Цвет"></div>
+  <div id="fmErr" class="err" hidden></div>
+  <div class="row"><button id="fmSave" class="primary">Сохранить</button><button id="fmCancel">Отмена</button></div>
 </div>
 
 <div id="confirm" hidden>
@@ -191,5 +228,6 @@
 <script src="vendor/maplibre-gl.js"></script>
 <script src="mapstyle.js"></script>
 <script src="app.js"></script>
+<script src="places.js"></script>
 </body>
 </html>

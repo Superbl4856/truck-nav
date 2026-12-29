@@ -488,7 +488,15 @@ function show(mode) {
   $("preview").hidden = mode !== "preview";
   $("hud").hidden = mode !== "nav";
 }
-function openMenu() { refreshRoutes(); renderChips(); renderCorrHome(); $("home").hidden = false; }
+function showPage(name) {   // меню ☰: список разделов, каждый открывается отдельно
+  document.querySelectorAll("#home .page").forEach(p => p.hidden = p.dataset.page !== name);
+  $("pageTitle").textContent = document.querySelector('#home .page[data-page="' + name + '"]').dataset.title;
+  $("menuBack").hidden = name === "main"; $("chips").hidden = name !== "main";
+  $("home").scrollTop = 0; showHomeMsg("");
+}
+function openMenu() { refreshRoutes(); renderChips(); renderCorrHome(); showPage("main"); $("home").hidden = false; }
+$("menuBack").onclick = () => showPage("main");
+document.querySelectorAll("#home [data-go]").forEach(b => b.onclick = () => showPage(b.dataset.go));
 function closeMenu() { $("home").hidden = true; }
 $("mMenu").onclick = openMenu;
 $("btnMenu").onclick = openMenu;
@@ -512,7 +520,9 @@ window.__back = function () {
   if (!$("signMenu").hidden) { $("signMenu").hidden = true; return true; }
   if (!$("layerMenu").hidden) { $("layerMenu").hidden = true; return true; }
   if (!$("confirm").hidden) { $("confirm").hidden = true; return true; }
-  if (!$("home").hidden) { closeMenu(); return true; }
+  if (!$("folderMenu").hidden) { $("folderMenu").hidden = true; return true; }
+  if (!$("placeMenu").hidden) { $("placeMenu").hidden = true; return true; }
+  if (!$("home").hidden) { if ($("menuBack").hidden) closeMenu(); else showPage("main"); return true; }
   if (S.nav) { $("confirm").hidden = false; return true; }
   if (S.mode === "preview") { closePreview(); return true; }
   return false;
@@ -901,7 +911,7 @@ $("fileIn").onchange = e => {
   f.text().then(t => { try { store.addText(t); refreshRoutes(); showHomeMsg("Маршрут добавлен."); } catch (err) { showHomeMsg(err.message, true); } });
 };
 $("btnMapNet").onclick = () => {
-  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука в разделе «Ноутбук».", true); return; }
   if (!A) { showHomeMsg("Загрузка карты работает только в приложении.", true); return; }
   ls("ip", $("ip").value.trim()); showHomeMsg(""); A.downloadMap(base + "/map/poland.mbtiles"); setTimeout(renderChips, 200);
 };
@@ -1018,6 +1028,7 @@ function openSignMenu(lat, lon, existing) {
   $("smNote").value = S.cdraft.note || "";
   $("smDel").hidden = !(existing && corr.list().some(c => c.id === existing.id && !c.deleted)); $("smErr").hidden = true;
   $("smMove").hidden = $("smDel").hidden;
+  $("smPlace").hidden = !$("smDel").hidden;
   signRender(); $("signMenu").hidden = false;
 }
 document.querySelectorAll("#smKind [data-k]").forEach(b => b.onclick = () => { S.cdraft.kind = b.dataset.k; signRender(); });
@@ -1105,7 +1116,7 @@ $("btnSign").onclick = $("mSign").onclick = () => {
 $("btnCorrSync").onclick = () => {
   const msg = (t, bad) => { $("corrMsg").innerHTML = `<div class="${bad ? "err" : "ok"}">${esc(t)}</div>`; };
   const btn = $("btnCorrSync");
-  const base = laptopBase(); if (!base) { msg("Введите адрес ноутбука выше (например 192.168.0.17:8080).", true); return; }
+  const base = laptopBase(); if (!base) { msg("Введите адрес ноутбука в разделе «Ноутбук» (например 192.168.0.17:8080).", true); return; }
   ls("ip", $("ip").value.trim());
   if (!native) { msg("Синхронизация работает только в приложении.", true); return; }
   btn.disabled = true; msg("Отправляю отметки на ноутбук…");
@@ -1212,7 +1223,7 @@ function vehicleQuery() {  // габариты берём из последне�
   return "";
 }
 $("btnRestr").onclick = () => {
-  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука выше.", true); return; }
+  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука в разделе «Ноутбук».", true); return; }
   ls("ip", $("ip").value.trim());
   $("restrState").textContent = "Загрузка запретных участков…";
   if (!A) { fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))

@@ -105,12 +105,29 @@ body.picking .maplibregl-marker.rsign{pointer-events:none;opacity:.55}
 #smSeg[hidden]{display:none}
 .cpin.watch{--c:#7a4cd6}
 
-#corrList{max-height:11.5em;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;-webkit-overflow-scrolling:touch}
-#corrList::-webkit-scrollbar{width:6px}
-#corrList::-webkit-scrollbar-thumb{background:#5b7280;border-radius:3px}
-#corrList::-webkit-scrollbar-track{background:#ffffff14;border-radius:3px}
+/* меню с подменю */
+.ahead{display:flex;align-items:center;gap:10px;margin:6px 0 10px}
+.ahead h1{margin:0;font-size:24px}
+.page{margin-top:12px}
+.mlist{display:flex;flex-direction:column;background:var(--card);border-radius:16px;overflow:hidden}
+.mlist button{display:flex;align-items:center;gap:14px;background:transparent;border-radius:0;border-bottom:1px solid var(--line);padding:18px 16px;text-align:left;font-size:18px}
+.mlist button:last-child{border-bottom:0}
+.mlist button span{font-size:22px;width:28px;text-align:center}
+.mlist button b{margin-left:auto;color:var(--muted)}
 
-#routes{max-height:15.8em;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;-webkit-overflow-scrolling:touch}
-#routes::-webkit-scrollbar{width:6px}
-#routes::-webkit-scrollbar-thumb{background:#5b7280;border-radius:3px}
-#routes::-webkit-scrollbar-track{background:#ffffff14;border-radius:3px}
+/* мои места */
+#folderTabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+#folderTabs button{display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 14px;border-radius:999px;background:var(--card);border:2px solid var(--line)}
+#folderTabs button[aria-pressed=true]{border-color:var(--c,var(--blue));background:var(--line)}
+.fdot{flex:none;display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--c,#7d8a96)}
+#folderTools{margin:0 0 10px}
+.pl{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.pl .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.pl .n{font-weight:700}.pl .m{color:var(--muted);font-size:13px}
+.pl button{flex:none;padding:8px 14px}
+#placeMenu,#folderMenu{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--card);border-radius:20px 20px 0 0;padding:16px 16px max(16px,env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.5);max-height:85vh;overflow:auto}
+#placeMenu label,#folderMenu label{margin-top:10px}
+select{font:inherit;width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+#fmColors{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+#fmColors button{width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;background:var(--c);border:3px solid transparent}
+#fmColors button[aria-pressed=true]{border-color:var(--fg);box-shadow:0 0 0 2px var(--c)}

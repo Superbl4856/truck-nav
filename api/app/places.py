@@ -34,8 +34,14 @@ def clean(item: dict) -> dict:
             "created":int(item.get("created") or time.time()*1000),
             "updated":int(time.time()*1000)}
 
+def _now() -> int:
+    return int(time.time()*1000)
+
+def _alive(items: list[dict]) -> list[dict]:
+    return [x for x in items if not x.get("deleted")]
+
 def list_places(path: str) -> list[dict]:
-    with _lock: return sorted(_load(path),key=lambda x:x.get("name","").casefold())
+    with _lock: return sorted(_alive(_load(path)),key=lambda x:x.get("name","").casefold())
 
 def upsert(path: str, item: dict) -> dict:
     value=clean(item)
@@ -50,9 +56,10 @@ def upsert(path: str, item: dict) -> dict:
 
 def remove(path: str, place_id: str) -> bool:
     with _lock:
-        items=_load(path); kept=[x for x in items if x.get("id")!=place_id]
-        if len(kept)==len(items): return False
-        _save(path,kept); return True
+        items=_load(path); found=[x for x in _alive(items) if x.get("id")==place_id]
+        if not found: return False
+        for x in found: x.update(deleted=True,updated=_now())
+        _save(path,items); return True
 
 
 # ---- папки («вкладки») мест ----
@@ -71,14 +78,14 @@ def _color(used: set[str]) -> str:
 
 def _folder(folders: list[dict], name: str) -> dict:
     """Папка с таким названием; если её нет, создаётся с новым цветом (folders меняется)."""
-    for f in folders:
+    for f in _alive(folders):
         if f["name"].casefold() == name.casefold(): return f
-    f = {"id": uuid.uuid4().hex[:12], "name": name, "color": _color({x["color"] for x in folders})}
+    f = {"id": uuid.uuid4().hex[:12], "name": name, "color": _color({x["color"] for x in _alive(folders)}), "updated": _now()}
     folders.append(f)
     return f
 
 def list_folders(path: str) -> list[dict]:
-    with _lock: return _load(_folders_path(path))
+    with _lock: return _alive(_load(_folders_path(path)))
 
 def upsert_folder(path: str, item: dict) -> dict:
     name = str(item.get("name") or "").strip()[:40]
@@ -86,14 +93,15 @@ def upsert_folder(path: str, item: dict) -> dict:
     color = str(item.get("color") or "")
     with _lock:
         folders = _load(_folders_path(path))
-        if any(f["name"].casefold() == name.casefold() and f["id"] != item.get("id") for f in folders):
+        if any(f["name"].casefold() == name.casefold() and f["id"] != item.get("id") for f in _alive(folders)):
             raise ValueError("Папка с таким названием уже есть.")
-        old = next((f for f in folders if f["id"] == item.get("id")), None)
+        old = next((f for f in _alive(folders) if f["id"] == item.get("id")), None)
         if old is None:
             old = _folder(folders, name)
         old["name"] = name
+        old["updated"] = _now()
         if item.get("recolor"):
-            old["color"] = _color({f["color"] for f in folders})
+            old["color"] = _color({f["color"] for f in _alive(folders)})
         elif re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             old["color"] = color
         _save(_folders_path(path), folders)
@@ -102,19 +110,20 @@ def upsert_folder(path: str, item: dict) -> dict:
 def remove_folder(path: str, folder_id: str) -> bool:
     """Удаляет папку; сами места остаются (без папки)."""
     with _lock:
-        folders = _load(_folders_path(path)); kept = [f for f in folders if f["id"] != folder_id]
-        if len(kept) == len(folders): return False
+        folders = _load(_folders_path(path)); found = [f for f in _alive(folders) if f["id"] == folder_id]
+        if not found: return False
+        for f in found: f.update(deleted=True, updated=_now())
         items = _load(path)
-        for x in items:
-            if x.get("folder") == folder_id: x["folder"] = ""
-        _save(path, items); _save(_folders_path(path), kept)
+        for x in _alive(items):
+            if x.get("folder") == folder_id: x.update(folder="", updated=_now())
+        _save(path, items); _save(_folders_path(path), folders)
     return True
 
 def import_points(path: str, rows: list) -> dict:
     """Точки из файла: слой становится папкой. Повторный импорт не дублирует и не затирает ваши правки."""
     added = skipped = bad = 0
     with _lock:
-        folders = _load(_folders_path(path)); items = _load(path); have = {x.get("id") for x in items}
+        folders = _load(_folders_path(path)); items = _load(path); have = {x.get("id") for x in _alive(items)}
         for row in rows:
             try:
                 layer = str(row.get("layer") or "Импорт").strip()[:40] or "Импорт"
@@ -128,7 +137,42 @@ def import_points(path: str, rows: list) -> dict:
             if value["id"] in have:
                 skipped += 1; continue
             value["folder"] = _folder(folders, layer[:1].upper() + layer[1:])["id"]
+            items = [x for x in items if x.get("id") != value["id"]]   # удалённую раньше возвращаем
             items.append(value); have.add(value["id"]); added += 1
         if added:
             _save(_folders_path(path), folders); _save(path, items)
     return {"added": added, "skipped": skipped, "bad": bad}
+
+# ---- обмен с телефоном ----
+def _newer(stored: list[dict], incoming: list, check) -> list[dict]:
+    """Объединяет по id: побеждает запись с более поздним updated; непригодные записи пропускаются."""
+    merged = {x.get("id"): x for x in stored}
+    for raw in incoming:
+        try:
+            value = check(raw)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        old = merged.get(value["id"])
+        if old is None or value["updated"] > old.get("updated", 0):
+            merged[value["id"]] = value
+    return list(merged.values())
+
+def _synced_place(raw: dict) -> dict:
+    if not raw.get("id"): raise ValueError("id")
+    value = clean(raw)
+    value.update(updated=int(raw.get("updated") or 0), deleted=bool(raw.get("deleted")))
+    return value
+
+def _synced_folder(raw: dict) -> dict:
+    fid = str(raw.get("id") or "")[:40]; name = str(raw.get("name") or "").strip()[:40]
+    color = str(raw.get("color") or "")
+    if not fid or not name or not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("folder")
+    return {"id": fid, "name": name, "color": color, "updated": int(raw.get("updated") or 0),
+            "deleted": bool(raw.get("deleted"))}
+
+def sync(path: str, places_in: list, folders_in: list) -> dict:
+    with _lock:
+        items = _newer(_load(path), places_in, _synced_place)
+        folders = _newer(_load(_folders_path(path)), folders_in, _synced_folder)
+        _save(path, items); _save(_folders_path(path), folders)
+    return {"places": items, "folders": folders}

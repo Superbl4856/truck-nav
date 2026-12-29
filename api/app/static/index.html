@@ -267,6 +267,7 @@ function showPage(name) {
   $("pageTitle").textContent = document.querySelector('aside .page[data-page="' + name + '"]').dataset.title;
   $("menuBack").hidden = name === "home";
   document.querySelector("aside").scrollTop = 0;
+  if (name === "places") loadPlaces();   // мог измениться после синхронизации с телефоном
 }
 function setMenu(open, page) {
   if (open) showPage(page || "home");

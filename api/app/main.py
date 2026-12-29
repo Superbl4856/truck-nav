@@ -443,6 +443,14 @@ async def places_import(request: Request):
     return places.import_points(request.app.state.places_path, rows)
 
 
+@app.post("/places/sync")
+async def places_sync(body: dict, request: Request):
+    items, folders = body.get("places"), body.get("folders")
+    if not isinstance(items, list) or not isinstance(folders, list) or len(items) > 20000 or len(folders) > 500:
+        raise HTTPException(400, "Неверный список мест.")
+    return places.sync(request.app.state.places_path, items, folders)
+
+
 @app.get("/folders")
 async def folders_list(request: Request):
     return places.list_folders(request.app.state.places_path)
