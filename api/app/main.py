@@ -23,6 +23,7 @@ from .corrections import near_any
 from .restrict import (check_edge, load_geometry, load_restrictions, restricted_sections,
                        restrictions_geojson, load_weigh)
 from . import saved, places
+from .points_file import read_points
 from .models import RouteRequest, SaveRouteRequest, Vehicle
 from .etoll_net import TollNet
 from .toll import compute_toll, load_private_ways, load_tariffs
@@ -434,10 +435,11 @@ async def places_save(body: dict, request: Request):
 
 
 @app.post("/places/import")
-async def places_import(body: dict, request: Request):
-    rows = body.get("items")
-    if not isinstance(rows, list) or len(rows) > 5000:
-        raise HTTPException(400, "В файле нет списка точек.")
+async def places_import(request: Request):
+    try:
+        rows = read_points(await request.body())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return places.import_points(request.app.state.places_path, rows)
 
 

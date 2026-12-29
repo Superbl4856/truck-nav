@@ -42,3 +42,23 @@ def test_folders_import_and_delete(tmp_path):
     assert places.remove_folder(path, renamed["id"])
     assert sorted(p["folder"] for p in places.list_places(path))[:2] == ["", ""]
     assert len(places.list_places(path)) == 3
+
+
+def test_points_file_formats():
+    import io, zipfile, json, pytest
+    from api.app.points_file import read_points
+    gpx = ('<gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="54.1" lon="18.2">'
+           '<name>A</name><type>работа</type></wpt></gpx>').encode()
+    kml = ('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>работа</name><Placemark>'
+           '<name>A</name><Point><coordinates>18.2,54.1,0</coordinates></Point></Placemark></Folder></Document></kml>').encode()
+    csv_ = "\ufefflayer,name,description,lat,lon\nработа,A,,54.1,18.2\n".encode()
+    js = json.dumps([{"layer": "работа", "name": "A", "lat": "54.1", "lon": "18.2"}]).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("README.txt", "x"); z.writestr("a.gpx", gpx); z.writestr("all.json", js)
+    for data in (gpx, kml, csv_, js, buf.getvalue()):
+        row = read_points(data)[0]
+        assert (row["layer"], row["name"], float(row["lat"]), float(row["lon"])) == ("работа", "A", 54.1, 18.2)
+    for bad in (b"hello", b'{"a":1}', b"PK\x03\x04junk", b"<html></html>"):
+        with pytest.raises(ValueError):
+            read_points(bad)

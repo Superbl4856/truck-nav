@@ -170,7 +170,7 @@ button.ib svg{width:18px;height:18px;display:block}
     <input id="placeSearch" type="text" placeholder="Поиск по названию">
     <div id="placesList" style="margin-top:8px"></div>
     <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button><button id="placeImport" class="sec" type="button">Импорт из файла</button></div>
-    <input id="placeFile" type="file" accept=".json,application/json" hidden>
+    <input id="placeFile" type="file" accept=".zip,.json,.csv,.gpx,.kml,.kmz" hidden>
     <div class="hint">Также можно сохранить любую точку маршрута через её маркер на карте.</div>
   </div>
   </section>
@@ -1121,10 +1121,9 @@ $("folderDel").onclick = async () => {
 $("placeImport").onclick = () => $("placeFile").click();
 $("placeFile").onchange = async () => {
   const file = $("placeFile").files[0]; $("placeFile").value = ""; if (!file) return;
-  let items;
-  try { items = JSON.parse((await file.text()).replace(/^\uFEFF/, "")); if (!Array.isArray(items)) throw 0; }
-  catch (e) { setMsg("Это не тот файл: нужен список точек в формате .json.", "err"); return; }
-  const r = await postJson("/places/import", {items}); if (!r) return;
+  const res = await fetch("/places/import", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file});
+  if (!res.ok) { setMsg("«" + file.name + "»: " + await errorText(res), "err"); return; }
+  const r = await res.json();
   curFolder = "all"; await loadPlaces();
   setMsg("Добавлено точек: " + r.added + (r.skipped ? ", уже были: " + r.skipped : "") + (r.bad ? ", с ошибками: " + r.bad : "") + ".");
   if (r.added) map.fitBounds(L.latLngBounds(placesCache.map(x => [x.lat, x.lon])), {padding: [30, 30]});

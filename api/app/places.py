@@ -119,7 +119,7 @@ def import_points(path: str, rows: list) -> dict:
             try:
                 layer = str(row.get("layer") or "Импорт").strip()[:40] or "Импорт"
                 note = " ".join(re.sub(r"<[^>]*>", " ", str(row.get("description") or "")).split())
-                key = "|".join(str(row.get(k)) for k in ("layer", "name", "lat", "lon"))
+                key = "%s|%s|%.6f|%.6f" % (row.get("layer"), row.get("name"), float(row["lat"]), float(row["lon"]))
                 value = clean({"id": "imp" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:20],
                                "name": row.get("name"), "lat": row.get("lat"), "lon": row.get("lon"),
                                "note": "" if note == re.sub(r"^\d+\s+", "", str(row.get("name")).strip()) else note})
