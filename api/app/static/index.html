@@ -71,7 +71,7 @@ aside>.page.full{flex:1 0 320px;min-height:0}
 .full>.card{flex:1;min-height:0;display:flex;flex-direction:column}
 .full>.card>*{flex:none}
 .full>.card>#placesList,.full>.card>#markList,.full>.card>#saved{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.sv.pl{flex-wrap:wrap}.sv.pl span{flex-basis:100%}
+.sv.pl{flex-wrap:wrap;gap:5px}.sv.pl span{flex-basis:100%}
 button.star{flex:none;width:auto;padding:4px 8px;background:transparent;color:var(--fg);border:1px solid var(--line)}
 .pt{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;font-weight:700;font-size:12px;border:2px solid #fff}
 .pt.a{background:#2b7a3d}.pt.b{background:#a12b2b}
@@ -111,6 +111,15 @@ button.ib svg{width:18px;height:18px;display:block}
 .leaflet-control-layers-separator{margin:6px -12px}
 .picking .leaflet-marker-icon,.picking path.leaflet-interactive{pointer-events:none!important;opacity:.55}
 .picking{cursor:crosshair!important}
+#folderTabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;max-height:30vh;overflow-y:auto}
+#folderTabs button{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:transparent;color:var(--fg);border:2px solid var(--line);font-size:13px}
+#folderTabs button[aria-pressed=true]{border-color:var(--c,var(--accent));background:var(--bg)}
+.fdot{flex:none;display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--c,#7d8a96)}
+#folderTools{margin-bottom:8px}#folderTools button{font-size:13px;padding:6px 8px}
+#placeDialog{position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006;display:flex;flex-direction:column;gap:8px}
+#placeDialog h2{margin:0;font-size:18px}
+#placeDialog[hidden],#folderTools[hidden]{display:none}
+.placepop b{display:block;margin-bottom:4px}.placepop button{padding:5px 8px;font-size:13px;margin:4px 4px 0 0}
 </style>
 </head>
 <body>
@@ -156,9 +165,12 @@ button.ib svg{width:18px;height:18px;display:block}
   <section class="page full" data-page="places" data-title="Мои места" hidden>
   <div class="card" id="placesCard">
     <h2>Мои места</h2>
+    <div id="folderTabs" role="group" aria-label="Папки"></div>
+    <div id="folderTools" class="row" hidden><button id="folderRename" class="sec" type="button">✎ Переименовать</button><button id="folderColor" class="sec" type="button">🎨 Цвет</button><button id="folderDel" class="sec" type="button">Удалить папку</button></div>
     <input id="placeSearch" type="text" placeholder="Поиск по названию">
     <div id="placesList" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button></div>
+    <div class="row" style="margin-top:7px"><button id="placePick" class="sec" type="button">Добавить с карты</button><button id="placeImport" class="sec" type="button">Импорт из файла</button></div>
+    <input id="placeFile" type="file" accept=".json,application/json" hidden>
     <div class="hint">Также можно сохранить любую точку маршрута через её маркер на карте.</div>
   </div>
   </section>
@@ -204,6 +216,13 @@ button.ib svg{width:18px;height:18px;display:block}
 <div id="map"></div>
 <button id="chip" type="button" hidden></button>
 <div id="toast" role="status" hidden></div>
+<div id="placeDialog" hidden>
+ <h2>Место</h2>
+ <label>Название<input id="pdName" maxlength="100"></label>
+ <label>Папка<select id="pdFolder"></select></label>
+ <label>Заметка<input id="pdNote" maxlength="500"></label>
+ <div class="row" style="margin-top:12px"><button id="pdSave" type="button">Сохранить</button><button id="pdCancel" class="sec" type="button">Отмена</button></div>
+</div>
 <div id="markDialog" hidden style="position:fixed;z-index:3000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:var(--card);color:var(--fg);padding:16px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 35px #0006">
  <h2 id="markTitle">Новая отметка</h2>
  <label>Тип<select id="markKind"><option value="deny">Нельзя проехать</option><option value="allow">Можно проехать</option><option value="watch">Контроль ITD</option></select></label>
@@ -1011,16 +1030,105 @@ function saveBlob(blob, fname) {
 loadSaved();
 
 // ---------- Мои места: постоянное хранилище на сервере ----------
-let placesCache = [];
+let placesCache = [], foldersCache = [], curFolder = "all";   // "all", "" (без папки) или id папки
+const placeLayer = L.layerGroup();
+layersCtl.addOverlay(placeLayer, "Мои места на карте");
+try { if (localStorage.getItem("trucknav_places") !== "0") placeLayer.addTo(map); } catch (e) { placeLayer.addTo(map); }
+map.on("overlayadd overlayremove", e => { if (e.layer === placeLayer) try { localStorage.setItem("trucknav_places", e.type === "overlayadd" ? "1" : "0"); } catch (x) {} });
+const folderOf = x => foldersCache.find(f => f.id === x.folder);
 async function loadPlaces() {
-  try { const r=await fetch("/places"); if(!r.ok) throw new Error(r.status); placesCache=await r.json(); renderPlaces(); }
-  catch(e) { $("placesList").textContent="Список мест недоступен: "+e.message; }
+  try {
+    const [r, f] = await Promise.all([fetch("/places"), fetch("/folders")]);
+    if (!r.ok || !f.ok) throw new Error(r.status);
+    placesCache = await r.json(); foldersCache = await f.json();
+    if (curFolder !== "all" && curFolder && !foldersCache.some(x => x.id === curFolder)) curFolder = "all";
+    renderPlaces(); drawPlaces();
+  } catch (e) { $("placesList").textContent = "Список мест недоступен: " + e.message; }
+}
+function renderFolders() {
+  const count = id => placesCache.filter(x => (folderOf(x) ? x.folder : "") === id).length;
+  const tab = (id, name, n, color) => `<button type="button" data-folder="${esc(id)}" aria-pressed="${curFolder === id}" ${color ? `style="--c:${esc(color)}"` : ""}>${color ? '<i class="fdot"></i>' : ""}${esc(name)} <small>${n}</small></button>`;
+  const loose = count("");
+  $("folderTabs").innerHTML = tab("all", "Все", placesCache.length) + foldersCache.map(f => tab(f.id, f.name, count(f.id), f.color)).join("")
+    + (loose && foldersCache.length ? tab("", "Без папки", loose, "#7d8a96") : "")
+    + '<button type="button" id="folderNew">＋ Новая папка</button>';
+  $("folderTools").hidden = !foldersCache.some(f => f.id === curFolder);
 }
 function renderPlaces() {
-  const q=$("placeSearch").value.trim().toLocaleLowerCase("ru");
-  const a=placesCache.filter(x=>x.name.toLocaleLowerCase("ru").includes(q));
-  $("placesList").innerHTML=a.length?a.map(x=>`<div class="sv pl"><span><b>${esc(x.name)}</b><br><small>${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}</small></span><button data-place="${esc(x.id)}" data-action="from" class="sec">Старт</button><button data-place="${esc(x.id)}" data-action="to" class="sec">Финиш</button><button data-place="${esc(x.id)}" data-action="via" class="sec">+точка</button><button data-place="${esc(x.id)}" data-action="rename" class="sec">✎</button><button data-place="${esc(x.id)}" data-action="delete" class="sec">✕</button></div>`).join(""):'<div class="hint">Мест пока нет.</div>';
+  renderFolders();
+  const q = $("placeSearch").value.trim().toLocaleLowerCase("ru");
+  const a = placesCache.filter(x => (curFolder === "all" || (folderOf(x) ? x.folder : "") === curFolder)
+    && (x.name + " " + (x.note || "")).toLocaleLowerCase("ru").includes(q));
+  const btn = (x, action, text) => `<button data-place="${esc(x.id)}" data-action="${action}" class="sec"${action === "show" ? ' title="Показать на карте" aria-label="Показать на карте"' : ""}>${text}</button>`;
+  $("placesList").innerHTML = a.length ? a.map(x => `<div class="sv pl"><span><i class="fdot" style="--c:${esc(folderOf(x)?.color || "#7d8a96")}"></i> <b>${esc(x.name)}</b><br>${x.note ? `<small>${esc(x.note)}</small><br>` : ""}<small>${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}</small></span>${btn(x, "from", "Старт")}${btn(x, "to", "Финиш")}${btn(x, "via", "+точка")}${btn(x, "show", "🗺")}${btn(x, "edit", "✎")}${btn(x, "delete", "✕")}</div>`).join("") : '<div class="hint">Мест пока нет.</div>';
 }
+function drawPlaces() {
+  placeLayer.clearLayers();
+  placesCache.forEach(x => {
+    const m = L.circleMarker([x.lat, x.lon], {radius: 8, color: "#fff", weight: 2, fillColor: folderOf(x)?.color || "#7d8a96", fillOpacity: 1, bubblingMouseEvents: false});
+    m.bindPopup(() => {
+      const box = document.createElement("div"); box.className = "placepop";
+      box.innerHTML = `<b>${esc(x.name)}</b>${esc(folderOf(x)?.name || "Без папки")}${x.note ? "<br>" + esc(x.note) : ""}<br>`;
+      [["from", "Старт"], ["to", "Финиш"], ["via", "+точка"], ["edit", "Изменить"]].forEach(([action, text]) => {
+        const b = document.createElement("button"); b.type = "button"; b.textContent = text;
+        b.onclick = () => { map.closePopup(); placeAction(x, action); }; box.appendChild(b);
+      });
+      return box;
+    });
+    m.placeId = x.id; m.addTo(placeLayer);
+  });
+}
+async function postJson(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) { alert(await errorText(r)); return null; }
+  return r.json();
+}
+function openPlaceEditor(x) {
+  $("pdName").value = x.name; $("pdNote").value = x.note || "";
+  $("pdFolder").innerHTML = '<option value="">Без папки</option>' + foldersCache.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
+  $("pdFolder").value = folderOf(x) ? x.folder : "";
+  $("pdSave").onclick = async () => {
+    const name = $("pdName").value.trim(); if (!name) { alert("Введите название."); return; }
+    if (!await postJson("/places", {...x, name, note: $("pdNote").value, folder: $("pdFolder").value})) return;
+    $("placeDialog").hidden = true; await loadPlaces();
+  };
+  $("placeDialog").hidden = false;
+}
+$("pdCancel").onclick = () => { $("placeDialog").hidden = true; };
+$("folderTabs").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "folderNew") {
+    const name = prompt("Название новой папки:", ""); if (!name || !name.trim()) return;
+    const f = await postJson("/folders", {name}); if (f) { curFolder = f.id; await loadPlaces(); }
+  } else { curFolder = b.dataset.folder; renderPlaces(); $("placesList").scrollTop = 0; }
+};
+$("folderRename").onclick = async () => {
+  const f = foldersCache.find(x => x.id === curFolder); if (!f) return;
+  const name = prompt("Новое название папки:", f.name); if (!name || !name.trim()) return;
+  if (await postJson("/folders", {id: f.id, name})) await loadPlaces();
+};
+$("folderColor").onclick = async () => {
+  const f = foldersCache.find(x => x.id === curFolder);
+  if (f && await postJson("/folders", {id: f.id, name: f.name, recolor: true})) await loadPlaces();
+};
+$("folderDel").onclick = async () => {
+  const f = foldersCache.find(x => x.id === curFolder); if (!f) return;
+  if (!confirm("Удалить папку «" + f.name + "»? Сами места останутся в «Без папки».")) return;
+  const r = await fetch("/folders/" + encodeURIComponent(f.id), {method: "DELETE"});
+  if (!r.ok) { alert(await errorText(r)); return; }
+  curFolder = "all"; await loadPlaces();
+};
+$("placeImport").onclick = () => $("placeFile").click();
+$("placeFile").onchange = async () => {
+  const file = $("placeFile").files[0]; $("placeFile").value = ""; if (!file) return;
+  let items;
+  try { items = JSON.parse((await file.text()).replace(/^\uFEFF/, "")); if (!Array.isArray(items)) throw 0; }
+  catch (e) { setMsg("Это не тот файл: нужен список точек в формате .json.", "err"); return; }
+  const r = await postJson("/places/import", {items}); if (!r) return;
+  curFolder = "all"; await loadPlaces();
+  setMsg("Добавлено точек: " + r.added + (r.skipped ? ", уже были: " + r.skipped : "") + (r.bad ? ", с ошибками: " + r.bad : "") + ".");
+  if (r.added) map.fitBounds(L.latLngBounds(placesCache.map(x => [x.lat, x.lon])), {padding: [30, 30]});
+};
 $("placeSearch").oninput=renderPlaces;
 $("saveFrom").onclick=()=>savePoint(markers[0]);
 $("saveTo").onclick=()=>savePoint(markers.length>1?markers[markers.length-1]:tmpB);
@@ -1028,11 +1136,15 @@ $("placePick").onclick=()=>{placePickMode=true;$("placePick").classList.remove("
 $("placesList").onclick=async e=>{
  const b=e.target.closest("button[data-place]"); if(!b)return;
  const x=placesCache.find(p=>p.id===b.dataset.place);if(!x)return;
- if(b.dataset.action==="rename"){const name=prompt("Новое название места:",x.name);if(name===null)return;await fetch("/places",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...x,name})});await loadPlaces();return;}
- if(b.dataset.action==="delete"){if(!confirm("Удалить место «"+x.name+"»?"))return;const r=await fetch("/places/"+encodeURIComponent(x.id),{method:"DELETE"});if(!r.ok){alert("Не удалось удалить место.");return;}await loadPlaces();return;}
+ placeAction(x,b.dataset.action);
+};
+async function placeAction(x,action){
+ if(action==="edit"){openPlaceEditor(x);return;}
+ if(action==="show"){if(!map.hasLayer(placeLayer))placeLayer.addTo(map);map.setView([x.lat,x.lon],Math.max(map.getZoom(),15));placeLayer.eachLayer(m=>{if(m.placeId===x.id)m.openPopup();});return;}
+ if(action==="delete"){if(!confirm("Удалить место «"+x.name+"»?"))return;const r=await fetch("/places/"+encodeURIComponent(x.id),{method:"DELETE"});if(!r.ok){alert("Не удалось удалить место.");return;}await loadPlaces();return;}
  const ll=L.latLng(x.lat,x.lon);
- if(b.dataset.action==="from"){setEndpoint("from",x.lat,x.lon,x.name);}
- else if(b.dataset.action==="to"){setEndpoint("to",x.lat,x.lon,x.name);}
+ if(action==="from"){setEndpoint("from",x.lat,x.lon,x.name);}
+ else if(action==="to"){setEndpoint("to",x.lat,x.lon,x.name);}
  else {
    addPoint(ll,x.name);
    if(markers.length>2){const m=markers.pop();markers.splice(markers.length-1,0,m);refreshIcons();syncLabels();} // перед финишем
@@ -1040,11 +1152,11 @@ $("placesList").onclick=async e=>{
 };
 async function savePlaceAt(lat,lon,defaultName) {
  const name=prompt("Название места:",defaultName||"Моё место");if(!name||!name.trim())return;
- const r=await fetch("/places",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),lat,lon})});
+ const r=await fetch("/places",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),lat,lon,folder:curFolder==="all"?"":curFolder})});
  if(!r.ok){alert(await errorText(r));return;}await loadPlaces();
 }
 map.on("contextmenu",e=>savePlaceAt(e.latlng.lat,e.latlng.lng,"Место на карте"));
-document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(!(markMode||markDraft||placePickMode)){setMenu(false);return;}markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(!$("placeDialog").hidden){$("placeDialog").hidden=true;return;}if(!(markMode||markDraft||placePickMode)){setMenu(false);return;}markMode=false;markDraft=null;markPickEnd=false;markPickStart=false;picking(false);placePickMode=false;$("markDialog").hidden=true;$("markMode").classList.add("sec");$("placePick").classList.add("sec");$("markMsg").textContent="Режим отметки выключен.";});
 
 // ---------- Отметки водителя: существующий API и формат Android ----------
 function markText(c){if(c.kind==="hide")return "Убран знак: "+osm.title(c.label);if(c.kind==="watch")return "Контроль ITD";if(c.kind==="allow")return "Можно проехать";return "Нельзя: "+SIGN_RU[c.sign]+(c.value!=null?" "+c.value+" "+SIGN_UNIT[c.sign]:"");}

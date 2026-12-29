@@ -23,3 +23,22 @@ def test_places_broken_file_is_kept_aside(tmp_path):
     path.write_text("{не json", encoding="utf-8")
     places.upsert(str(path), {"name": "Склад", "lat": 54.1, "lon": 18.2})
     assert [p.read_text(encoding="utf-8") for p in tmp_path.glob("places.json.broken-*")] == ["{не json"]
+
+
+def test_folders_import_and_delete(tmp_path):
+    path = str(tmp_path / "places.json")
+    rows = [{"layer": "стоянки TIR", "name": "Лес", "description": "Лес", "lat": "54.2", "lon": "16.6"},
+            {"layer": "работа", "name": "A", "description": "<img src='x'/><br>ворота 2", "lat": "54.3", "lon": "18.7"},
+            {"layer": "работа", "name": "B", "description": "", "lat": "54.3", "lon": "18.7"},
+            {"layer": "работа", "name": "плохая", "lat": "x", "lon": "1"}]
+    assert places.import_points(path, rows) == {"added": 3, "skipped": 0, "bad": 1}
+    assert places.import_points(path, rows) == {"added": 0, "skipped": 3, "bad": 1}
+    folders = {f["name"]: f for f in places.list_folders(path)}
+    assert set(folders) == {"Стоянки TIR", "Работа"}
+    assert len({f["color"] for f in folders.values()}) == 2
+    assert [p["note"] for p in places.list_places(path)] == ["ворота 2", "", ""]
+    renamed = places.upsert_folder(path, {"id": folders["Работа"]["id"], "name": "Порты"})
+    assert renamed["id"] == folders["Работа"]["id"] and renamed["color"] == folders["Работа"]["color"]
+    assert places.remove_folder(path, renamed["id"])
+    assert sorted(p["folder"] for p in places.list_places(path))[:2] == ["", ""]
+    assert len(places.list_places(path)) == 3

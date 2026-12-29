@@ -433,6 +433,34 @@ async def places_save(body: dict, request: Request):
         raise HTTPException(400, str(e))
 
 
+@app.post("/places/import")
+async def places_import(body: dict, request: Request):
+    rows = body.get("items")
+    if not isinstance(rows, list) or len(rows) > 5000:
+        raise HTTPException(400, "В файле нет списка точек.")
+    return places.import_points(request.app.state.places_path, rows)
+
+
+@app.get("/folders")
+async def folders_list(request: Request):
+    return places.list_folders(request.app.state.places_path)
+
+
+@app.post("/folders")
+async def folders_save(body: dict, request: Request):
+    try:
+        return places.upsert_folder(request.app.state.places_path, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/folders/{folder_id}")
+async def folders_delete(folder_id: str, request: Request):
+    if not places.remove_folder(request.app.state.places_path, folder_id):
+        raise HTTPException(404, "Папка не найдена")
+    return {"ok": True}
+
+
 @app.delete("/places/{place_id}")
 async def places_delete(place_id: str, request: Request):
     if not places.remove(request.app.state.places_path, place_id):

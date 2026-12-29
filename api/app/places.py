@@ -1,6 +1,6 @@
 """Постоянный справочник мест Truck Nav."""
 from __future__ import annotations
-import json, os, threading, time, uuid
+import colorsys, hashlib, json, os, random, re, threading, time, uuid
 from pathlib import Path
 
 _lock = threading.Lock()
@@ -29,6 +29,7 @@ def clean(item: dict) -> dict:
     if not name or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("Укажите название и корректные координаты места.")
     return {"id":str(item.get("id") or uuid.uuid4().hex)[:40],"name":name,
+            "folder":str(item.get("folder") or "")[:40],"note":str(item.get("note") or "").strip()[:500],
             "lat":round(lat,6),"lon":round(lon,6),
             "created":int(item.get("created") or time.time()*1000),
             "updated":int(time.time()*1000)}
@@ -52,3 +53,82 @@ def remove(path: str, place_id: str) -> bool:
         items=_load(path); kept=[x for x in items if x.get("id")!=place_id]
         if len(kept)==len(items): return False
         _save(path,kept); return True
+
+
+# ---- папки («вкладки») мест ----
+# только яркие и заметно разные цвета: без белого, серого и бледных
+COLORS = ["#e6194b", "#2e9e3f", "#2f5be7", "#f57c00", "#8e24aa", "#00a3b4",
+          "#ff4fc3", "#e0b000", "#8d5524", "#86c400"]
+
+def _folders_path(path: str) -> str:
+    return str(Path(path).with_name("folders.json"))
+
+def _color(used: set[str]) -> str:
+    free = [c for c in COLORS if c not in used]
+    if free: return random.choice(free)
+    r, g, b = colorsys.hls_to_rgb(random.random(), 0.45, 0.85)
+    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+def _folder(folders: list[dict], name: str) -> dict:
+    """Папка с таким названием; если её нет, создаётся с новым цветом (folders меняется)."""
+    for f in folders:
+        if f["name"].casefold() == name.casefold(): return f
+    f = {"id": uuid.uuid4().hex[:12], "name": name, "color": _color({x["color"] for x in folders})}
+    folders.append(f)
+    return f
+
+def list_folders(path: str) -> list[dict]:
+    with _lock: return _load(_folders_path(path))
+
+def upsert_folder(path: str, item: dict) -> dict:
+    name = str(item.get("name") or "").strip()[:40]
+    if not name: raise ValueError("Укажите название папки.")
+    color = str(item.get("color") or "")
+    with _lock:
+        folders = _load(_folders_path(path))
+        if any(f["name"].casefold() == name.casefold() and f["id"] != item.get("id") for f in folders):
+            raise ValueError("Папка с таким названием уже есть.")
+        old = next((f for f in folders if f["id"] == item.get("id")), None)
+        if old is None:
+            old = _folder(folders, name)
+        old["name"] = name
+        if item.get("recolor"):
+            old["color"] = _color({f["color"] for f in folders})
+        elif re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            old["color"] = color
+        _save(_folders_path(path), folders)
+    return old
+
+def remove_folder(path: str, folder_id: str) -> bool:
+    """Удаляет папку; сами места остаются (без папки)."""
+    with _lock:
+        folders = _load(_folders_path(path)); kept = [f for f in folders if f["id"] != folder_id]
+        if len(kept) == len(folders): return False
+        items = _load(path)
+        for x in items:
+            if x.get("folder") == folder_id: x["folder"] = ""
+        _save(path, items); _save(_folders_path(path), kept)
+    return True
+
+def import_points(path: str, rows: list) -> dict:
+    """Точки из файла: слой становится папкой. Повторный импорт не дублирует и не затирает ваши правки."""
+    added = skipped = bad = 0
+    with _lock:
+        folders = _load(_folders_path(path)); items = _load(path); have = {x.get("id") for x in items}
+        for row in rows:
+            try:
+                layer = str(row.get("layer") or "Импорт").strip()[:40] or "Импорт"
+                note = " ".join(re.sub(r"<[^>]*>", " ", str(row.get("description") or "")).split())
+                key = "|".join(str(row.get(k)) for k in ("layer", "name", "lat", "lon"))
+                value = clean({"id": "imp" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:20],
+                               "name": row.get("name"), "lat": row.get("lat"), "lon": row.get("lon"),
+                               "note": "" if note == re.sub(r"^\d+\s+", "", str(row.get("name")).strip()) else note})
+            except (AttributeError, KeyError, TypeError, ValueError):
+                bad += 1; continue
+            if value["id"] in have:
+                skipped += 1; continue
+            value["folder"] = _folder(folders, layer[:1].upper() + layer[1:])["id"]
+            items.append(value); have.add(value["id"]); added += 1
+        if added:
+            _save(_folders_path(path), folders); _save(path, items)
+    return {"added": added, "skipped": skipped, "bad": bad}
