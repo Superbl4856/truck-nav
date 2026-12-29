@@ -1126,7 +1126,7 @@ $("placeFile").onchange = async () => {
   if (!res.ok) { setMsg("«" + file.name + "»: " + await errorText(res), "err"); return; }
   const r = await res.json();
   curFolder = "all"; await loadPlaces();
-  setMsg("Добавлено точек: " + r.added + (r.skipped ? ", уже были: " + r.skipped : "") + (r.bad ? ", с ошибками: " + r.bad : "") + ".");
+  setMsg("Добавлено точек: " + r.added + (r.skipped ? ", уже были: " + r.skipped : "") + (r.twins ? ", повторы в той же точке пропущены: " + r.twins : "") + (r.bad ? ", с ошибками: " + r.bad : "") + ".");
   if (r.added) map.fitBounds(L.latLngBounds(placesCache.map(x => [x.lat, x.lon])), {padding: [30, 30]});
 };
 $("placeSearch").oninput=renderPlaces;

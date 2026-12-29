@@ -1,6 +1,6 @@
 """Постоянный справочник мест Truck Nav."""
 from __future__ import annotations
-import colorsys, hashlib, json, os, random, re, threading, time, uuid
+import colorsys, hashlib, json, math, os, random, re, threading, time, uuid
 from pathlib import Path
 
 _lock = threading.Lock()
@@ -40,6 +40,17 @@ def _now() -> int:
 def _alive(items: list[dict]) -> list[dict]:
     return [x for x in items if not x.get("deleted")]
 
+SAME_M = 15   # ближе этого — то же самое место, второй раз не записываем
+
+def _twin(items: list[dict], value: dict) -> dict | None:
+    """Уже сохранённое место в той же точке (кроме самого себя)."""
+    k = math.cos(math.radians(value["lat"]))
+    for x in _alive(items):
+        if x.get("id") != value["id"] and math.hypot((x["lat"] - value["lat"]) * 111320,
+                                                     (x["lon"] - value["lon"]) * 111320 * k) < SAME_M:
+            return x
+    return None
+
 def list_places(path: str) -> list[dict]:
     with _lock: return sorted(_alive(_load(path)),key=lambda x:x.get("name","").casefold())
 
@@ -47,6 +58,10 @@ def upsert(path: str, item: dict) -> dict:
     value=clean(item)
     with _lock:
         items=_load(path); found=False
+        # новое место в уже занятой точке не записываем; править свои старые можно
+        if not any(x.get("id")==value["id"] for x in _alive(items)):
+            twin=_twin(items,value)
+            if twin: raise ValueError(f"Здесь уже есть место «{twin['name']}».")
         for i,old in enumerate(items):
             if old.get("id")==value["id"]:
                 value["created"]=old.get("created",value["created"]); items[i]=value; found=True; break
@@ -121,7 +136,7 @@ def remove_folder(path: str, folder_id: str) -> bool:
 
 def import_points(path: str, rows: list) -> dict:
     """Точки из файла: слой становится папкой. Повторный импорт не дублирует и не затирает ваши правки."""
-    added = skipped = bad = 0
+    added = skipped = bad = twins = 0
     with _lock:
         folders = _load(_folders_path(path)); items = _load(path); have = {x.get("id") for x in _alive(items)}
         for row in rows:
@@ -136,12 +151,14 @@ def import_points(path: str, rows: list) -> dict:
                 bad += 1; continue
             if value["id"] in have:
                 skipped += 1; continue
+            if _twin(items, value):
+                twins += 1; continue
             value["folder"] = _folder(folders, layer[:1].upper() + layer[1:])["id"]
             items = [x for x in items if x.get("id") != value["id"]]   # удалённую раньше возвращаем
             items.append(value); have.add(value["id"]); added += 1
         if added:
             _save(_folders_path(path), folders); _save(path, items)
-    return {"added": added, "skipped": skipped, "bad": bad}
+    return {"added": added, "skipped": skipped, "bad": bad, "twins": twins}
 
 # ---- обмен с телефоном ----
 def _newer(stored: list[dict], incoming: list, check) -> list[dict]:
@@ -172,7 +189,17 @@ def _synced_folder(raw: dict) -> dict:
 
 def sync(path: str, places_in: list, folders_in: list) -> dict:
     with _lock:
-        items = _newer(_load(path), places_in, _synced_place)
+        stored = _load(path)
+        known = {x.get("id") for x in stored}
+        items = _newer(stored, places_in, _synced_place)
+        # новое с телефона в занятой точке: помечаем удалённым, чтобы телефон тоже убрал повтор
+        kept = [x for x in items if x.get("id") in known]
+        for x in items:
+            if x.get("id") in known: continue
+            if not x.get("deleted") and _twin(kept, x):
+                x.update(deleted=True, updated=x["updated"] + 1)
+            kept.append(x)
+        items = kept
         folders = _newer(_load(_folders_path(path)), folders_in, _synced_folder)
         _save(path, items); _save(_folders_path(path), folders)
     return {"places": items, "folders": folders}

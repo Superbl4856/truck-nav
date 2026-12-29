@@ -31,17 +31,17 @@ def test_folders_import_and_delete(tmp_path):
             {"layer": "работа", "name": "A", "description": "<img src='x'/><br>ворота 2", "lat": "54.3", "lon": "18.7"},
             {"layer": "работа", "name": "B", "description": "", "lat": "54.3", "lon": "18.7"},
             {"layer": "работа", "name": "плохая", "lat": "x", "lon": "1"}]
-    assert places.import_points(path, rows) == {"added": 3, "skipped": 0, "bad": 1}
-    assert places.import_points(path, rows) == {"added": 0, "skipped": 3, "bad": 1}
+    assert places.import_points(path, rows) == {"added": 2, "skipped": 0, "bad": 1, "twins": 1}
+    assert places.import_points(path, rows) == {"added": 0, "skipped": 2, "bad": 1, "twins": 1}
     folders = {f["name"]: f for f in places.list_folders(path)}
     assert set(folders) == {"Стоянки TIR", "Работа"}
     assert len({f["color"] for f in folders.values()}) == 2
-    assert [p["note"] for p in places.list_places(path)] == ["ворота 2", "", ""]
+    assert [p["note"] for p in places.list_places(path)] == ["ворота 2", ""]
     renamed = places.upsert_folder(path, {"id": folders["Работа"]["id"], "name": "Порты"})
     assert renamed["id"] == folders["Работа"]["id"] and renamed["color"] == folders["Работа"]["color"]
     assert places.remove_folder(path, renamed["id"])
-    assert sorted(p["folder"] for p in places.list_places(path))[:2] == ["", ""]
-    assert len(places.list_places(path)) == 3
+    assert "" in [p["folder"] for p in places.list_places(path)]
+    assert len(places.list_places(path)) == 2
 
 
 def test_points_file_formats():
@@ -80,3 +80,16 @@ def test_sync_newer_wins_and_deletion_travels(tmp_path):
     assert [p["name"] for p in places.list_places(path)] == ["С телефона"]   # старая копия не воскрешает
     assert next(p for p in res["places"] if p["id"] == old["id"])["deleted"]
     assert places.list_folders(path) == []
+
+
+def test_same_spot_is_not_saved_twice(tmp_path):
+    import pytest
+    path = str(tmp_path / "places.json")
+    first = places.upsert(path, {"name": "Склад", "lat": 54.1, "lon": 18.2})
+    with pytest.raises(ValueError, match="Склад"):
+        places.upsert(path, {"name": "Копия", "lat": 54.10005, "lon": 18.2})
+    places.upsert(path, {**first, "name": "Склад 2"})   # правка своего места разрешена
+    places.upsert(path, {"name": "Рядом", "lat": 54.101, "lon": 18.2})
+    res = places.sync(path, [{"id": "p9", "name": "С телефона", "lat": 54.1, "lon": 18.2, "updated": 5}], [])
+    assert next(p for p in res["places"] if p["id"] == "p9")["deleted"]
+    assert [p["name"] for p in places.list_places(path)] == ["Рядом", "Склад 2"]

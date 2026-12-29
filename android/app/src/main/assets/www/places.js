@@ -10,6 +10,8 @@ const table = key => ({
 });
 const places = table("places"), folders = table("folders");
 let curFolder = "all", showPlaces = ls("showPlaces") !== "0", armedDel = null;
+// ближе 15 м — то же самое место, второй раз не записываем
+const twinOf = x => places.live().find(p => p.id !== x.id && hav([p.lat, p.lon], [x.lat, x.lon]) < 15);
 const folderOf = (x, list) => (list || folders.live()).find(f => f.id === x.folder);
 
 function renderPlaces() {
@@ -70,6 +72,8 @@ function openPlace(x) {
   $("pmSave").onclick = () => {
     const name = $("pmName").value.trim();
     if (!name) { $("pmErr").textContent = "Введите название."; $("pmErr").hidden = false; return; }
+    const twin = !old && twinOf(x);
+    if (twin) { $("pmErr").textContent = "Здесь уже есть место «" + twin.name + "»."; $("pmErr").hidden = false; return; }
     places.put({...x, name, note: $("pmNote").value.trim(), folder: $("pmFolder").value, updated: Date.now(), deleted: false});
     $("placeMenu").hidden = true; redrawPlaces();
   };
