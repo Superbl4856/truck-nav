@@ -133,13 +133,13 @@
         <button type="button" data-go="check"><span>🔧</span>Проверка<b>›</b></button>
     </nav>
     <section class="page" data-page="places" data-title="Мои места" hidden>
+      <div class="row" style="margin:0 0 10px"><button id="placeHere" class="primary">＋ Сохранить, где я</button></div>
+      <div id="placesMsg"></div>
       <div id="folderTabs" role="group" aria-label="Папки"></div>
       <div class="row" id="folderTools" hidden><button id="folderEdit">✎ Название и цвет</button><button id="folderDel">Удалить папку</button></div>
       <input id="placeSearch" type="text" placeholder="Поиск по названию" autocomplete="off">
       <div id="placesList"></div>
-      <div class="row"><button id="placeHere">＋ Сохранить, где я</button><button id="btnPlacesSync" class="primary">Синхронизировать с ноутбуком</button></div>
-      <div id="placesMsg"></div>
-      <small class="hint">Новое место можно поставить и долгим нажатием на карту. Синхронизация переносит точки и папки между ноутбуком и телефоном в обе стороны.</small>
+      <small class="hint">Новое место можно поставить и долгим нажатием на карту. Обмен с ноутбуком: раздел «Ноутбук».</small>
     </section>
     <section class="page" data-page="routes" data-title="Маршруты" hidden>
     <div id="routes"></div>
@@ -150,18 +150,18 @@
         <input id="ip" type="text" inputmode="url" placeholder="например, 192.168.43.20:8080" autocomplete="off"></label>
       <div class="row">
         <button id="btnFind">Найти ноутбук</button>
-        <button id="btnLaptop" class="primary">С ноутбука</button>
         <button id="btnFile">Из файла</button>
       </div>
       <div id="laptopList"></div>
+      <div class="row"><button id="btnSyncAll" class="primary">⇅ Синхронизировать всё</button></div>
+      <div id="syncMsg" role="status"></div>
+      <small class="hint">За одно нажатие: мои места и папки, отметки знаков, сохранённые маршруты и запретные участки. Оффлайн-карта загружается отдельно.</small>
     </div>
     </section>
     <section class="page" data-page="marks" data-title="Мои отметки знаков" hidden>
     <div class="card">
       <div id="corrList"></div>
-      <div class="row"><button id="btnCorrSync" class="primary">Синхронизировать с ноутбуком</button></div>
-      <div id="corrMsg"></div>
-      <small class="hint">Отметка ставится долгим нажатием на карту или кнопкой ⚑ во время езды. После синхронизации ноутбук строит маршруты с учётом ваших отметок. Уже готовые маршруты надо построить заново.</small>
+      <small class="hint">Отметка ставится долгим нажатием на карту или кнопкой ⚑ во время езды. После синхронизации (раздел «Ноутбук») ноутбук строит маршруты с учётом ваших отметок. Уже готовые маршруты надо построить заново.</small>
     </div>
     </section>
     <section class="page" data-page="restr" data-title="Запретные участки" hidden>

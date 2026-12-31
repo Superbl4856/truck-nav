@@ -31,7 +31,7 @@ function renderPlaces() {
   $("placesList").innerHTML = a.length ? a.map(x => `<div class="pl"><i class="fdot" style="--c:${esc(folderOf(x, fs)?.color || "#7d8a96")}"></i>
     <div class="b"><div class="n">${esc(x.name)}</div>${x.note ? `<div class="m">${esc(x.note)}</div>` : ""}</div>
     <button type="button" data-show="${esc(x.id)}" aria-label="Показать на карте">🗺</button><button type="button" data-edit="${esc(x.id)}" aria-label="Изменить">✎</button></div>`).join("")
-    : `<div class="hint">${all.length ? "Здесь мест нет." : "Мест пока нет. Нажмите «Синхронизировать с ноутбуком»."}</div>`;
+    : `<div class="hint">${all.length ? "Здесь мест нет." : "Мест пока нет. Синхронизация с ноутбуком в разделе «Ноутбук»."}</div>`;
 }
 
 // ---------- точки на карте ----------
@@ -148,26 +148,70 @@ $("lyPlaces").checked = showPlaces;
 $("lyPlaces").onchange = e => { showPlaces = e.target.checked; ls("showPlaces", showPlaces ? "1" : "0"); addPlaceLayer(); };
 
 // ---------- обмен с ноутбуком ----------
-$("btnPlacesSync").onclick = () => {
-  const btn = $("btnPlacesSync"), base = laptopBase();
-  if (!base) { placesMsg("Сначала введите адрес ноутбука в разделе «Ноутбук».", true); return; }
-  ls("ip", $("ip").value.trim());
-  btn.disabled = true; placesMsg("Обмениваюсь с ноутбуком…");
-  let waiting = true;
-  const guard = setTimeout(() => { waiting = false; btn.disabled = false; placesMsg("Ноутбук не ответил за 20 секунд. Проверьте, что он включён и Docker запущен.", true); }, 20000);
-  native.postText(base + "/places/sync", JSON.stringify({places: places.all(), folders: folders.all()}), (ok, text) => {
-    if (!waiting) return;
-    clearTimeout(guard); btn.disabled = false;
-    if (!ok) { placesMsg("Не удалось синхронизировать: " + text + ". Проверьте, что на ноутбуке запускали update.bat.", true); return; }
-    let remote; try { remote = JSON.parse(text); if (!Array.isArray(remote.places) || !Array.isArray(remote.folders)) throw 0; }
-    catch (e) { placesMsg("Ноутбук ответил непонятно: " + String(text).slice(0, 120), true); return; }
-    [[places, remote.places], [folders, remote.folders]].forEach(([t, list]) => {
-      const m = {}; t.all().concat(list).forEach(x => { if (!m[x.id] || (x.updated || 0) >= (m[x.id].updated || 0)) m[x.id] = x; });
-      t.save(Object.values(m));
+function syncPlaces(base) {
+  return new Promise((done, fail) => {
+    native.postText(base + "/places/sync", JSON.stringify({places: places.all(), folders: folders.all()}), (ok, text) => {
+      if (!ok) { fail(new Error(text)); return; }
+      let remote; try { remote = JSON.parse(text); if (!Array.isArray(remote.places) || !Array.isArray(remote.folders)) throw 0; }
+      catch (e) { fail(new Error("ноутбук ответил непонятно")); return; }
+      [[places, remote.places], [folders, remote.folders]].forEach(([t, list]) => {
+        const m = {}; t.all().concat(list).forEach(x => { if (!m[x.id] || (x.updated || 0) >= (m[x.id].updated || 0)) m[x.id] = x; });
+        t.save(Object.values(m));
+      });
+      redrawPlaces(); done(places.live().length);
     });
-    redrawPlaces();
-    placesMsg("Готово: мест в телефоне " + places.live().length + ", папок " + folders.live().length + ".");
   });
+}
+
+// ---------- одна кнопка на всё (кроме оффлайн-карты) ----------
+const within = (ms, p) => Promise.race([p, new Promise((_, fail) => setTimeout(() => fail(new Error("ноутбук не ответил")), ms))]);
+function syncRoutes(base, progress) {
+  return new Promise((done, fail) => native.fetchText(base + "/routes", (ok, text) => {
+    if (!ok) { fail(new Error(text)); return; }
+    let items; try { items = JSON.parse(text); if (!Array.isArray(items)) throw 0; } catch (e) { fail(new Error("ноутбук ответил непонятно")); return; }
+    S.remote = items; refreshRoutes(); done();
+  })).then(async () => {
+    const todo = newRemoteRoutes();
+    let got = 0, failed = 0;
+    for (const r of todo) {   // по одному: ноутбук строит каждый маршрут заново
+      progress("Маршрут " + (got + failed + 1) + " из " + todo.length + "…");
+      try {
+        await within(120000, new Promise((ok, no) => downloadRoute(r.id, (good, text) => good ? ok() : no(new Error(text)))));
+        got++;
+      } catch (e) { failed++; }
+      refreshRoutes();
+    }
+    if (failed) throw new Error("скачано " + got + ", не получилось " + failed);
+    return got;
+  });
+}
+let syncing = false;
+$("btnSyncAll").onclick = async () => {
+  if (syncing) return;
+  const base = laptopBase(), lines = [];
+  const show = now => { $("syncMsg").innerHTML = lines.join("") + (now ? `<div class="hint">${esc(now)}</div>` : ""); };
+  const line = (t, bad) => { lines.push(`<div class="${bad ? "err" : "ok"}">${esc(t)}</div>`); show(); };
+  if (!base) { line("Введите адрес ноутбука или нажмите «Найти ноутбук».", true); return; }
+  ls("ip", $("ip").value.trim()); showHomeMsg("");
+  syncing = true; $("btnSyncAll").disabled = true;
+  try {
+    // сначала отметки: маршруты и запретные участки ноутбук считает уже с ними
+    show("Отметки знаков…");
+    try { line("✓ Отметки знаков: " + await within(40000, syncCorr(base))); }
+    catch (e) {   // ноутбук недоступен: дальше пробовать незачем
+      line("Не удалось связаться с ноутбуком: " + e.message + ". Проверьте, что он включён, в той же Wi-Fi и Docker запущен.", true); return;
+    }
+    show("Мои места…");
+    try { line("✓ Мои места: " + await within(40000, syncPlaces(base)) + ", папок: " + folders.live().length); }
+    catch (e) { line("Мои места не перенесены: " + e.message + ". Проверьте, что на ноутбуке запускали update.bat.", true); }
+    show("Маршруты…");
+    try { const n = await syncRoutes(base, show); line("✓ Маршруты: новых " + n + ", всего в телефоне " + store.list().length); }
+    catch (e) { line("Маршруты: " + e.message, true); }
+    show("Запретные участки…");
+    try { await within(180000, syncRestr(base)); line("✓ Запретные участки обновлены"); }
+    catch (e) { line("Запретные участки не загружены: " + e.message, true); }
+    line("Готово.");
+  } finally { syncing = false; $("btnSyncAll").disabled = false; show(); }
 };
 
 if (S.map) {

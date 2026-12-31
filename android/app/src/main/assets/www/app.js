@@ -543,11 +543,24 @@ function renderChips() {
   $("btnMapCancel").hidden = !mi.busy;
   $("mapBar").hidden = !mi.busy;
 }
-function refreshRoutes() {  // один список: что ещё на ноутбуке (Скачать) и что уже на телефоне (Открыть)
+function newRemoteRoutes() {   // что есть на ноутбуке и ещё не скачано в телефон
   const list = store.list();
   let dl = {}; try { dl = JSON.parse(ls("dl") || "{}"); } catch (e) { /* пусто */ }
   const have = new Set(list.map(m => String(m.id))), names = new Set(list.map(m => (m.name || "").toLowerCase()));
-  const remote = (S.remote || []).filter(r => !(dl[r.id] ? have.has(String(dl[r.id])) : names.has((r.name || "").toLowerCase())));
+  return (S.remote || []).filter(r => !(dl[r.id] ? have.has(String(dl[r.id])) : names.has((r.name || "").toLowerCase())));
+}
+function downloadRoute(remoteId, done) {
+  const before = new Set(store.list().map(m => String(m.id)));
+  native.importUrl(laptopBase() + "/routes/" + remoteId + "/app", (ok, text) => {
+    if (ok) {
+      const fresh = store.list().find(m => !before.has(String(m.id)));
+      if (fresh) { let dl = {}; try { dl = JSON.parse(ls("dl") || "{}"); } catch (e) { /* пусто */ } dl[remoteId] = fresh.id; ls("dl", JSON.stringify(dl)); }
+    }
+    done(ok, text);
+  });
+}
+function refreshRoutes() {  // один список: что ещё на ноутбуке (Скачать) и что уже на телефоне (Открыть)
+  const list = store.list(), remote = newRemoteRoutes();
   const rows = remote.map(r => `<div class="card rt" data-id="r${esc(r.id)}">
       <div class="b"><div class="n">${esc(r.name || "Маршрут")}</div>
       <div class="m">на ноутбуке · ${esc((r.created || "").replace("T", " ").slice(0, 16))}</div></div>
@@ -558,19 +571,16 @@ function refreshRoutes() {  // один список: что ещё на ноу�
       <button class="primary" data-open="${esc(m.id)}">Открыть</button>
       <button class="x" data-del="${esc(m.id)}" aria-label="Удалить">✕</button></div>`));
   $("routes").innerHTML = rows.length ? rows.join("")
-    : '<div class="hint">Маршрутов пока нет. Нажмите «С ноутбука» ниже или «Из файла».</div>';
+    : '<div class="hint">Маршрутов пока нет. Откройте раздел «Ноутбук» и нажмите «Синхронизировать всё».</div>';
 }
 $("routes").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.open) openRoute(b.dataset.open);
   else if (b.dataset.del) { store.remove(b.dataset.del); refreshRoutes(); }
   else if (b.dataset.get) {
-    const before = new Set(store.list().map(m => String(m.id)));
     b.disabled = true; b.textContent = "Строю…";
-    native.importUrl(laptopBase() + "/routes/" + b.dataset.get + "/app", (ok, text) => {
+    downloadRoute(b.dataset.get, (ok, text) => {
       if (!ok) { b.disabled = false; b.textContent = "Скачать"; showHomeMsg("Не удалось скачать: " + text, true); return; }
-      const fresh = store.list().find(m => !before.has(String(m.id)));
-      if (fresh) { let dl = {}; try { dl = JSON.parse(ls("dl") || "{}"); } catch (e2) { /* пусто */ } dl[b.dataset.get] = fresh.id; ls("dl", JSON.stringify(dl)); }
       refreshRoutes(); showHomeMsg("Маршрут скачан. Нажмите «Открыть».");
     });
   }
@@ -884,27 +894,14 @@ $("btnFind").onclick = () => {
         <button class="primary" data-ip="${esc(a)}">Выбрать</button></div>`).join("");
       return;
     }
-    $("ip").value = found[0]; ls("ip", found[0]); showHomeMsg("Ноутбук найден: " + found[0]);
-    $("btnLaptop").click();
+    $("ip").value = found[0]; ls("ip", found[0]); showHomeMsg("Ноутбук найден: " + found[0] + ". Нажмите «Синхронизировать всё».");
   };
   A.findLaptop(id);
 };
 $("laptopList").addEventListener("click", e => {
   const b = e.target.closest("button[data-ip]"); if (!b) return;
-  $("ip").value = b.dataset.ip; ls("ip", b.dataset.ip); $("btnLaptop").click();
+  $("ip").value = b.dataset.ip; ls("ip", b.dataset.ip); $("laptopList").innerHTML = ""; showHomeMsg("Выбран ноутбук " + b.dataset.ip + ". Нажмите «Синхронизировать всё».");
 });
-$("btnLaptop").onclick = () => {
-  const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука.", true); return; }
-  ls("ip", $("ip").value.trim());
-  $("laptopList").innerHTML = '<div class="hint">Подключаюсь…</div>'; showHomeMsg("");
-  native.fetchText(base + "/routes", (ok, text) => {
-    if (!ok) { $("laptopList").innerHTML = ""; showHomeMsg("Ноутбук не отвечает: " + text + ". Проверьте, что он в той же Wi-Fi и сервер запущен.", true); return; }
-    let items = []; try { items = JSON.parse(text); } catch (e) { /* пусто */ }
-    S.remote = items; $("laptopList").innerHTML = ""; refreshRoutes();
-    showHomeMsg(items.length ? "На ноутбуке маршрутов: " + items.length + ". Они в списке «Маршруты» выше, у новых кнопка «Скачать»."
-      : "На ноутбуке нет сохранённых маршрутов. Постройте маршрут и нажмите «Сохранить маршрут».", !items.length);
-  });
-};
 $("btnFile").onclick = () => { if (A) A.pickRouteFile(); else $("fileIn").click(); };
 $("fileIn").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
@@ -1113,25 +1110,19 @@ $("btnSign").onclick = $("mSign").onclick = () => {
   const p = S.lastPos || (S.map ? {lat: S.map.getCenter().lat, lon: S.map.getCenter().lng} : null);
   if (p) openSignMenu(p.lat, p.lon);
 };
-$("btnCorrSync").onclick = () => {
-  const msg = (t, bad) => { $("corrMsg").innerHTML = `<div class="${bad ? "err" : "ok"}">${esc(t)}</div>`; };
-  const btn = $("btnCorrSync");
-  const base = laptopBase(); if (!base) { msg("Введите адрес ноутбука в разделе «Ноутбук» (например 192.168.0.17:8080).", true); return; }
-  ls("ip", $("ip").value.trim());
-  if (!native) { msg("Синхронизация работает только в приложении.", true); return; }
-  btn.disabled = true; msg("Отправляю отметки на ноутбук…");
-  const done = () => { btn.disabled = false; };
-  const guard = setTimeout(() => { done(); msg("Ноутбук не ответил за 20 секунд. Проверьте, что он включён и Docker запущен.", true); }, 20000);
-  native.postText(base + "/corrections/sync", JSON.stringify({items: corr.list()}), (ok, text) => {
-    clearTimeout(guard); done();
-    if (!ok) { msg("Не удалось синхронизировать: " + text, true); return; }
-    let remote = []; try { remote = JSON.parse(text); } catch (e) { msg("Ноутбук ответил непонятно: " + String(text).slice(0, 120), true); return; }
-    const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)
-      || ((c.updated || 0) === (m[c.id].updated || 0) && c.path && !m[c.id].path)) m[c.id] = c; });
-    corr.save(Object.values(m)); renderCorrMarkers(); renderCorrHome();
-    msg("Готово: отправлено " + corr.active().length + " отм. Обновите страницу планировщика на ноутбуке (F5). Маршруты постройте заново.");
+function syncCorr(base) {
+  return new Promise((done, fail) => {
+    native.postText(base + "/corrections/sync", JSON.stringify({items: corr.list()}), (ok, text) => {
+      if (!ok) { fail(new Error(text)); return; }
+      let remote; try { remote = JSON.parse(text); if (!Array.isArray(remote)) throw 0; }
+      catch (e) { fail(new Error("ноутбук ответил непонятно")); return; }
+      const m = {}; corr.list().concat(remote).forEach(c => { if (!m[c.id] || (c.updated || 0) > (m[c.id].updated || 0)
+        || ((c.updated || 0) === (m[c.id].updated || 0) && c.path && !m[c.id].path)) m[c.id] = c; });
+      corr.save(Object.values(m)); renderCorrMarkers(); renderCorrHome();
+      done(corr.active().length);
+    });
   });
-};
+}
 function setupLongPress() {
   if (!S.map) return;
   let lp = null;
@@ -1222,16 +1213,25 @@ function vehicleQuery() {  // габариты берём из последне�
   }
   return "";
 }
+function syncRestr(base) {
+  $("restrState").textContent = "Загрузка запретных участков…";
+  return new Promise((done, fail) => {
+    const bad = text => { renderRestrState(); fail(new Error(text)); };
+    if (!A) {
+      fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))
+        .then(g => { S.restrRaw = g; S.restr = osm.filter(g, removedSigns()); addRestrLayers(); renderRestrState(); done(); }, e => bad(e.message));
+      return;
+    }
+    native.downloadFile(base + "/map/restrictions?" + vehicleQuery(), "restrictions.json", (ok, text) => {
+      if (!ok) { bad(text); return; }
+      loadRestrFromDevice(); done();
+    });
+  });
+}
 $("btnRestr").onclick = () => {
   const base = laptopBase(); if (!base) { showHomeMsg("Введите адрес ноутбука в разделе «Ноутбук».", true); return; }
-  ls("ip", $("ip").value.trim());
-  $("restrState").textContent = "Загрузка запретных участков…";
-  if (!A) { fetch(base + "/map/restrictions?" + vehicleQuery()).then(r => r.ok ? r.json() : Promise.reject(new Error("ответ " + r.status)))
-      .then(g => { S.restrRaw = g; S.restr = osm.filter(g, removedSigns()); addRestrLayers(); renderRestrState(); }, e => showHomeMsg("Не удалось: " + e.message, true)); return; }
-  native.downloadFile(base + "/map/restrictions?" + vehicleQuery(), "restrictions.json", (ok, text) => {
-    if (!ok) { renderRestrState(); showHomeMsg("Не удалось загрузить запретные участки: " + text, true); return; }
-    loadRestrFromDevice();
-  });
+  ls("ip", $("ip").value.trim()); showHomeMsg("");
+  syncRestr(base).catch(e => showHomeMsg("Не удалось загрузить запретные участки: " + e.message, true));
 };
 $("btnRestrDel").onclick = () => { if (A) A.deleteFile("restrictions.json"); S.restr = S.restrRaw = null; setRestrSigns();
   if (S.map) { ["rdb-txt", "rdb-pt", "rdb-line"].forEach(id => S.map.getLayer(id) && S.map.removeLayer(id)); if (S.map.getSource("rdb")) S.map.removeSource("rdb"); }
